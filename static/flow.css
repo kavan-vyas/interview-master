@@ -88,3 +88,11 @@ body.solo[data-view="live"] .hud { display: block; position: fixed; left: 0; rig
 .resume-bar span { font-size: 13px; color: var(--mute); }
 .resume-bar .rb-acts { display: flex; gap: 8px; align-items: center; }
 .resume-bar .btn { font-size: 14px; padding: 8px 14px; }
+/* voice print */
+.hud-txt.ignored { text-decoration: line-through; opacity: .35; }
+.hud-txt.ignored::after { content: attr(data-note); display: block; font-size: 11px; text-decoration: none; opacity: .9; letter-spacing: .04em; }
+.enrolstep .qrcard { max-width: 640px; }
+.enrol-txt { margin: 12px 0; padding: 12px 14px; border-left: 3px solid var(--leaf); font-size: 16px; line-height: 1.6; text-align: left; }
+.enrol-bar { height: 6px; border-radius: 6px; background: rgba(127,127,127,.25); overflow: hidden; }
+.enrol-bar i { display: block; height: 100%; width: 0; background: var(--leaf); transition: width .2s; }
+.enrol-st { font-size: 13px; opacity: .75; }

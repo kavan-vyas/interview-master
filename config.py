@@ -52,6 +52,9 @@ END_SILENCE_S = _env("END_SILENCE_S", 0.9, float)   # longer chunks = whisper ge
 MIN_SPEECH_S = _env("MIN_SPEECH_S", 0.4, float)
 MAX_SEG_S = _env("MAX_SEG_S", 20.0, float)
 ENROL_S = _env("ENROL_S", 10.0, float)
+ME_ENROL_S = _env("ME_ENROL_S", 30.0, float)      # solo voice print: seconds of your speech
+ME_TH = _env("ME_TH", 0.47, float)                 # solo: lines >= 1.5 s must match your print this well
+ME_TH_SHORT = _env("ME_TH_SHORT", 0.35, float)    # short lines ("yes", "okay") carry less voice: lower bar
 SPK_THRESH = _env("SPK_THRESH", 0.30, float)
 SPK_MARGIN = _env("SPK_MARGIN", 0.05, float)
 SPK_ADAPT = _env("SPK_ADAPT", 0.55, float)   # >= this: update voice print

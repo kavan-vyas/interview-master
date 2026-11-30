@@ -275,6 +275,10 @@ def _threadsafe(coro_fn):
 
 
 async def _seg(s):
+    if s.get("ignored"):                        # solo: not the student's voice
+        print(f"ignored other voice ({s['dur']} s, match {s['score']})", flush=True)
+        await O.send({"type": "ignored", "score": s["score"]})
+        return
     if "error" in s:
         await O.toast(s["error"], "warn")
     else:
@@ -329,6 +333,7 @@ async def start_audio():
         await asyncio.to_thread(p.start)
         O.audio, O.s["audio"] = p, "live"
         p.on_partial = _threadsafe(_partial)
+        p.load_me(_PIDDIR / "voiceprint.npy")      # private, per machine; never in the repo
         print("audio live")
     except Exception as e:
         O.s["audio"] = "off"
@@ -509,8 +514,21 @@ async def inject(body: dict):
 async def enrol(body: dict):
     if not O.audio:
         raise HTTPException(409, "audio is off")
-    O.audio.enrol(body["role"])
-    return {"ok": True, "seconds": C.ENROL_S}
+    me = body.get("role") == "ME"                # solo voice print
+    O.audio.enrol(body["role"], C.ME_ENROL_S if me else None)
+    return {"ok": True, "seconds": C.ME_ENROL_S if me else C.ENROL_S}
+
+
+@app.get("/api/voiceprint")
+async def voiceprint():
+    return {"has": bool(O.audio and O.audio.me is not None), "audio": O.s.get("audio")}
+
+
+@app.post("/api/enrol/cancel")
+async def enrol_cancel():
+    if O.audio:
+        O.audio.enrol_role, O.audio.enrol_buf = None, []
+    return {"ok": True}
 
 
 @app.post("/api/statement")
