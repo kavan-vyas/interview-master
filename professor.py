@@ -259,7 +259,12 @@ async def say(text, who=None, voice_id=None, on_start=None):
 async def _say(text, who=None, voice_id=None, on_start=None):
     span = [time.time(), None]
     state["spans"].append(span)
-    state.setdefault("said", []).append((span[0], text, span))     # span: its end is known once spoken
+    try:                                     # echo matching compares whisper's words with what he SAID aloud,
+        from tts.latex_to_speech import convert_latex     # "$|x|^2$" is heard as "the modulus of x squared"
+        heard_as = f"{text} {convert_latex(text)}" if "$" in text or "\\" in text else text
+    except Exception:
+        heard_as = text
+    state.setdefault("said", []).append((span[0], heard_as, span))     # span: its end is known once spoken
     state["said"] = state["said"][-12:]
     if state.get("speaker_off") or SILENT:   # muted speaker (or a silent test copy): caption only, no sound
         if on_start:
