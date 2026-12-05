@@ -310,6 +310,8 @@ async def level_pump():
 
 async def _partial(seq, text):
     if O.s.get("phase") in ("personal", "warmup", "main") and not O.s.get("mute"):
+        if O.s.get("solo") and professor.is_echo({"text": text}):
+            return        # his own voice in the mic: never caption it as the student's live words
         await O.send({"type": "partial", "seq": seq, "text": text})
 
 
