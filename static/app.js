@@ -201,8 +201,8 @@ function on(m) {
     case "cards": renderCards(m.cards, true); break;
     case "phase": sweep(m.phase === "wrapup" ? "Wrap-up" : (m.title && m.title.startsWith("Stage") ? m.title : ({ personal: "Personal", warmup: "Warm-up", main: "Main problem" })[m.phase] || m.phase)); break;
     case "toast": toast(m.text, m.kind); break;
-    case "level": if (m.v < 0) { enrolProg(-m.v); dispatchEvent(new CustomEvent("im-enrol", { detail: -m.v })); } else vu(m.v); break;
-    case "enrolled": if (m.role === "ME") { dispatchEvent(new CustomEvent("im-msg", { detail: m })); break; } { const b = $(`.voice[data-role="${m.role}"]`); b.classList.remove("rec"); b.classList.add("done"); $("small", b).textContent = "enrolled"; toast(`${m.role === "I" ? "Interviewer" : "Student"} voice enrolled`, "good"); break; }
+    case "level": if (m.v < 0) enrolProg(-m.v); else vu(m.v); break;
+    case "enrolled": { const b = $(`.voice[data-role="${m.role}"]`); b.classList.remove("rec"); b.classList.add("done"); $("small", b).textContent = "enrolled"; toast(`${m.role === "I" ? "Interviewer" : "Student"} voice enrolled`, "good"); break; }
     case "report_busy": REP_BUSY = true; view("report"); repLoading(); break;
     case "report": REP_BUSY = false; showReport(m); break;
     default: dispatchEvent(new CustomEvent("im-msg", { detail: m }));

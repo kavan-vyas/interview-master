@@ -254,7 +254,6 @@ class Pipeline:
         self.vocab = ""
         self.voices = {}          # role -> unit embedding
         self.enrol_role = None
-        self.enrol_secs = C.ENROL_S
         self.enrol_buf = []
         self.paused = False
         self._stop = threading.Event()
@@ -412,41 +411,8 @@ class Pipeline:
             e = self.enc.encode_batch(self.torch.from_numpy(x).unsqueeze(0)).squeeze().cpu().numpy()
         return e / (np.linalg.norm(e) + 1e-9)
 
-    def enrol(self, role, secs=None):
-        self.enrol_secs = secs or C.ENROL_S
+    def enrol(self, role):
         self.enrol_buf, self.enrol_role = [], role
-
-    # ---------- solo voice print: only the student's own voice is transcribed ----------
-    me, me_path, _me_n = None, None, 0
-
-    def load_me(self, path):
-        self.me_path = path
-        try:
-            v = np.load(path)
-            self.me = v / (np.linalg.norm(v) + 1e-9)
-        except Exception:
-            self.me = None
-
-    def _save_me(self):
-        try:
-            self.me_path.parent.mkdir(parents=True, exist_ok=True)
-            np.save(self.me_path, self.me)
-        except Exception as e:
-            print("voice print save failed:", e, flush=True)
-
-    def is_me(self, x):
-        """(ok, score). Strict: unclear = not you. Clear long lines slowly refine the print (new mics, rooms)."""
-        dur = len(x) / C.SR - C.END_SILENCE_S - 0.2      # speech only: segments carry pre-roll + the end-of-turn pause
-        e = self.embed(x)
-        s = float(e @ self.me)
-        ok = s >= (C.ME_TH if dur >= 1.5 else C.ME_TH_SHORT)
-        if ok and s >= 0.6 and dur >= 2:
-            v = 0.97 * self.me + 0.03 * e
-            self.me = v / (np.linalg.norm(v) + 1e-9)
-            self._me_n += 1
-            if self._me_n % 10 == 0:
-                self._save_me()
-        return ok, round(s, 2)
 
     def who(self, x):
         if not self.voices or len(x) < C.SR * 0.6:
@@ -483,17 +449,10 @@ class Pipeline:
             if self.enrol_role:
                 if voiced:
                     self.enrol_buf.append(ch)
-                    self.on_level(-len(self.enrol_buf) * C.VAD_CHUNK / C.SR / self.enrol_secs)  # progress <0
-                if len(self.enrol_buf) * C.VAD_CHUNK >= self.enrol_secs * C.SR:
+                    self.on_level(-len(self.enrol_buf) * C.VAD_CHUNK / C.SR / C.ENROL_S)  # progress <0
+                if len(self.enrol_buf) * C.VAD_CHUNK >= C.ENROL_S * C.SR:
                     role, x = self.enrol_role, np.concatenate(self.enrol_buf)
-                    if role == "ME":         # average 3 s windows: steadier print than one long embedding
-                        w = 3 * C.SR
-                        es = [self.embed(x[i:i + w]) for i in range(0, len(x) - w + 1, w)] or [self.embed(x)]
-                        m = np.mean(es, axis=0)
-                        self.me = m / (np.linalg.norm(m) + 1e-9)
-                        self._save_me()
-                    else:
-                        self.voices[role] = self.embed(x)
+                    self.voices[role] = self.embed(x)
                     self.enrol_role, self.enrol_buf = None, []
                     self.on_enrolled(role)
                 continue
@@ -541,11 +500,6 @@ class Pipeline:
                 self.pending = max(0, self.pending - 1)
 
     def _finish2(self, x, t_end):
-        if getattr(self, "solo", False) and self.me is not None and not getattr(self, "mute", False):
-            ok, sc = self.is_me(x)             # ~50 ms; other voices never reach whisper (saves battery too)
-            if not ok:
-                self.on_segment({"ignored": True, "score": sc, "dur": round(len(x) / C.SR, 1), "t_end": t_end})
-                return
         try:
             text, conf = whisper(x, self.vocab)
         except Exception as e:

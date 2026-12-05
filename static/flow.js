@@ -27,9 +27,6 @@ window.typeOut = (el, text, done, dur) => {   // dur (s): pace to the voice
         const iv = setInterval(() => { n--; t.textContent = "Listening… " + n; if (n <= 0) { clearInterval(iv); t.disabled = false; t.textContent = "Test mic (10 s)"; } }, 1000); })
         .catch(e => toast("Mic test failed: " + e.message, "error"));
       mic.append(t);
-      const vb = document.createElement("button"); vb.type = "button"; vb.className = "btn sm ghost vp-btn";
-      window.syncVoiceprint = () => fetch("/api/voiceprint").then(r => r.json()).then(j => { vb.textContent = j.has ? "Voice print: saved · re-record" : "Record voice print (30 s)"; }).catch(() => { });
-      vb.onclick = () => enrolMe(); mic.append(vb); window.syncVoiceprint();
     }
     const box = $(".solo-box"); if (box) f.querySelector(".flow-solo").append(box);
     $("#irlGo").onclick = () => {
@@ -38,34 +35,11 @@ window.typeOut = (el, text, done, dur) => {   // dur (s): pace to the voice
       const so = $("#soloOn"); if (open && so?.checked) { so.checked = false; so.dispatchEvent(new Event("change")); }
       if (open) $(".step.adv")?.scrollIntoView({ behavior: "smooth", block: "start" });
     };
-    /* solo voice print: read for 30 s once; afterwards only your voice is transcribed */
-    const PASSAGE = "I'd like to start by drawing a quick sketch. If the function is even, the graph is symmetric about the y-axis, so I only need to understand what happens for positive x. Let me check a few values: at zero it equals one, and as x grows it seems to level off. That suggests a horizontal asymptote, though I should justify it properly rather than guess. Suppose instead the curve crossed the line twice; then by the intermediate value theorem there would be a turning point in between. Hmm, wait, I think I made a sign error, so let me go back one step and redo that line carefully. Right, now the inequality holds for every real number, and equality happens exactly when the two terms match.";
-    const enrolMe = () => new Promise(done => {
-      const v = document.createElement("div"); v.className = "qrstep enrolstep";
-      v.innerHTML = `<div class="qrcard"><h2>Record your voice print</h2>
-        <p>Read this aloud in your normal interview voice, about 30 seconds. Afterwards only your voice is transcribed in solo interviews; anyone else nearby is ignored.</p>
-        <blockquote class="enrol-txt">${PASSAGE}</blockquote>
-        <div class="enrol-bar"><i></i></div><p class="enrol-st">Listening… start reading</p>
-        <div class="qr-acts"><button class="btn sm ghost" type="button" data-a="skip">Skip for now</button></div></div>`;
-      document.body.append(v);
-      const bar = v.querySelector(".enrol-bar i"), st = v.querySelector(".enrol-st");
-      const prog = e => { bar.style.width = Math.min(100, e.detail * 100) + "%"; st.textContent = `Listening… ${Math.round(Math.min(1, e.detail) * 30)} of 30 s of speech`; };
-      const fin = e => { if (e.detail.type === "enrolled" && e.detail.role === "ME") end(true); };
-      const end = ok => { removeEventListener("im-enrol", prog); removeEventListener("im-msg", fin); v.remove();
-        if (ok) { toast("Voice print saved: only your voice will be transcribed", "good"); window.syncVoiceprint?.(); }
-        else post("enrol/cancel").catch(() => { });
-        done(ok); };
-      addEventListener("im-enrol", prog); addEventListener("im-msg", fin);
-      v.querySelector('[data-a="skip"]').onclick = () => end(false);
-      post("enrol", { role: "ME" }).catch(e => { toast("Voice print needs the mic: " + e.message, "warn"); end(false); });
-    });
-    window.enrolMe = enrolMe;
     const startSolo = async mute => {
       let main = $("#mainSel")?.value;
       if (!main) { const c = window.PICK?.next({}) || window.PICK?.next({ tiers: ["S", "A", "B", "C"], minParts: 1 }); if (!c) return toast("Pick a problem first", "warn"); window.PICK.set("main", c.id); main = c.id; }
       const so = $("#soloOn"); if (so && !so.checked) { so.checked = true; so.dispatchEvent(new Event("change")); }
       const po = $("#personalOn"); if (po) po.checked = false;
-      if (!mute) { try { const vp = await (await fetch("/api/voiceprint")).json(); if (!vp.has && vp.audio === "live") await enrolMe(); } catch { } }
       window.__qrUntil = Date.now() + 60000;            // iPad QR shows on the live screen for the first 60 s
       window.__presetCfg = { limit_s: 2400, drill: null };
       B.classList.toggle("mute", mute);
@@ -166,11 +140,7 @@ window.typeOut = (el, text, done, dur) => {   // dur (s): pace to the voice
   let pseq = -1;
   addEventListener("im-msg", e => { const m = e.detail; if (m.type !== "partial" || m.seq < pseq) return;
     if (m.seq !== pseq) { pseq = m.seq; h.classList.remove("in"); void h.offsetWidth; h.classList.add("in"); }
-    clearInterval(txt._tw); txt.textContent = m.text; txt.classList.add("partial"); txt.classList.remove("ignored"); });
-  /* solo voice print said "not you": strike the live words, say why */
-  addEventListener("im-msg", e => { if (e.detail.type !== "ignored") return;
-    clearInterval(txt._tw); txt.classList.remove("partial", "ignored"); txt.classList.add("ignored");
-    if (!txt.textContent) txt.textContent = "…"; txt.dataset.note = "Ignored: other voice"; });
+    clearInterval(txt._tw); txt.textContent = m.text; txt.classList.add("partial"); });
   if (a0) window.addLine = seg => { a0(seg); if (seg && seg.speaker !== "I") {
     clearInterval(txt._tw); txt.classList.remove("partial");
     if (pseq >= 0) txt.textContent = seg.text; else window.typeOut(txt, seg.text);
