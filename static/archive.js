@@ -70,11 +70,12 @@
     const rows = LIST.filter(r => (!FILTER || r.categories.includes(FILTER)) && (!q || `${r.title} ${r.main} ${r.notes} ${r.when}`.toLowerCase().includes(q)));
     $a("#arList").innerHTML = rows.map((r, i) => `
       <li class="ar-item${OPEN.includes(r.id) ? " open" : ""}${r.id === ACTIVE ? " act" : ""}" data-id="${r.id}" style="--i:${i}">
-        <b>${E(r.title)}${r.board ? ' <span class="ar-bd" title="whiteboard saved">${ic("layout-grid")}</span>' : ""}</b>
+        <b>${escT(r.title)}${r.board ? ` <span class="ar-bd" title="whiteboard saved">${ic("layout-grid")}</span>` : ""}</b>
         <span class="ar-when">${E(r.when)}${r.duration ? " · " + r.duration : ""}${r.level ? " · L" + r.level : ""}</span>
         <span class="ar-dots">${r.categories.map(c => `<i style="--cc:${catColor(c)}" title="${E(c)}"></i>`).join("")}</span>
         ${r.notes ? `<span class="ar-note">${E(r.notes)}</span>` : ""}
       </li>`).join("") || `<li class="ar-empty">${LIST.length ? "Nothing matches." : "No saved reports yet. Finish a session with consent and it lands here."}</li>`;
+    renderMath($a("#arList"));
     $a("#arList").querySelectorAll("[data-id]").forEach(li => li.onclick = () => openTab(li.dataset.id));
   }
   $a("#arSearch").oninput = e => { Q = e.target.value; drawSide(); };
@@ -90,8 +91,9 @@
   function drawTabs() {
     $a("#arTabs").innerHTML = OPEN.map(id => {
       const r = LIST.find(x => x.id === id) || { title: id };
-      return `<div class="ar-tab${id === ACTIVE ? " act" : ""}" data-id="${id}"><span>${E(r.title)}</span><button data-x="${id}" title="Close tab">${ic("x")}</button></div>`;
+      return `<div class="ar-tab${id === ACTIVE ? " act" : ""}" data-id="${id}"><span>${escT(r.title)}</span><button data-x="${id}" title="Close tab">${ic("x")}</button></div>`;
     }).join("");
+    renderMath($a("#arTabs"));
     $a("#arTabs").querySelectorAll(".ar-tab").forEach(t => t.onclick = e => { if (e.target.dataset.x) return closeTab(e.target.dataset.x); ACTIVE = t.dataset.id; save(); drawSide(); drawTabs(); drawPane(); });
   }
 

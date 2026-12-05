@@ -278,6 +278,13 @@ function odo(el, v) {
   el.innerHTML = [...v].map(d => `<span>${d}</span>`).join("");
 }
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+/* a title for a capitalised heading: bare x^3 becomes $x^{3}$ (renderMath it after), and a title with any maths
+   is kept out of text-transform: capitalize, which would turn "x^3 - 3x = 1 via x" into "X^3 - 3x = 1 Via X" */
+const escT = s => {
+  s = String(s ?? "");
+  if (!s.includes("$")) s = s.replace(/([A-Za-z0-9)]+)\^(\{[^}]*\}|-?[A-Za-z0-9]+)/g, (_, b, e) => `$${b}^{${e.replace(/^\{|\}$/g, "")}}$`);
+  return /[$\\^=]/.test(s) ? `<span class="nocap">${esc(s)}</span>` : esc(s);
+};
 
 /* ---------------- cards ---------------- */
 function writingPlaceholder() {

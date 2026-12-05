@@ -135,6 +135,7 @@ body[data-motion="calm"] .modeBtn b::after { left: 2px; background: var(--mute);
 
 /* ---------------- KaTeX ---------------- */
 .km .katex { font-size: 1.08em; white-space: nowrap; }
+.km, .nocap { text-transform: none !important; }
 .wm { white-space: nowrap; }
 .tex .katex-display { margin: .2em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .stages li .katex, .cartinfo .katex, .toast .katex { font-size: 1em; }

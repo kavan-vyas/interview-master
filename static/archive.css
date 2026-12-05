@@ -40,7 +40,7 @@ body.ar-on .arBtn { color: var(--ink); border-color: var(--leaf); }
 .ar-main { display: flex; flex-direction: column; min-height: 0; }
 .ar-tabs { display: flex; gap: 4px; padding: 10px 14px 0; overflow-x: auto; border-bottom: 1px solid var(--line); min-height: 48px; }
 .ar-tab { display: flex; align-items: center; gap: 8px; padding: 9px 12px 9px 16px; border-radius: 12px 12px 0 0; border: 1px solid var(--line); border-bottom: 0; cursor: pointer; white-space: nowrap; max-width: 240px; color: var(--mute); font: 600 13px var(--f-body); animation: msgIn .35s var(--spring); transition: color .2s, background .2s; }
-.ar-tab span { overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+.ar-tab > span { overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
 .ar-tab.act { color: var(--ink); background: rgba(182, 255, 59, .07); box-shadow: inset 0 2px 0 var(--leaf); }
 .ar-tab button { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 11px; border-radius: 50%; width: 20px; height: 20px; }
 .ar-tab button:hover { color: var(--ink); background: rgba(255, 255, 255, .08); }

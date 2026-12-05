@@ -79,7 +79,7 @@
         ${c.verified ? `<span class="pk-flag ok">verified</span>` : ""}
         ${(r.flags || []).length ? `<span class="pk-flag warn" title="${esc(r.flags.join(", "))}">!</span>` : ""}
       </header>
-      <h4 class="pk-t">${esc(c.title)}</h4>
+      <h4 class="pk-t">${escT(c.title)}</h4>
       ${r.tagline ? `<p class="pk-tag">${esc(r.tagline)}</p>` : ""}
       <footer>
         <span class="pk-parts" title="${parts(c)} parts">${Array.from({ length: Math.min(parts(c), 8) }, () => "<i></i>").join("")}<em>${parts(c)}</em></span>
@@ -110,7 +110,7 @@
   function slot(el, id, kind) {
     const c = CARTS.find(x => x.id === id);
     el.innerHTML = c
-      ? `<b>${esc(c.title)}</b><span>${R(c).d10 != null ? `D ${R(c).d10.toFixed(1)} · R ${R(c).real.toFixed(1)} · ` : ""}${parts(c)} parts${R(c).minutes ? " · ~" + R(c).minutes + " min" : ""}</span><button class="pk-clr" title="Clear">${ic("x")}</button>`
+      ? `<b>${escT(c.title)}</b><span>${R(c).d10 != null ? `D ${R(c).d10.toFixed(1)} · R ${R(c).real.toFixed(1)} · ` : ""}${parts(c)} parts${R(c).minutes ? " · ~" + R(c).minutes + " min" : ""}</span><button class="pk-clr" title="Clear">${ic("x")}</button>`
       : `<span class="pk-empty">${kind === "main" ? "Click a card to choose" : ""}</span>`;
     renderMath(el);
     const x = el.querySelector(".pk-clr"); if (x) x.onclick = ev => { ev.stopPropagation(); set(kind, ""); };
@@ -152,7 +152,7 @@
     const f = FULL[id], isMain = $p("#mainSel").value === id, isWarm = $p("#warmSel").value === id, isDone = !!window.PROG?.done?.has(id);
     P.innerHTML = `
       <button class="pk-x" title="Close">${ic("x")}</button>
-      <div class="pk-ph"><span class="pk-tier big t${r.tier || "x"}">${r.tier || "–"}</span><div><h3>${esc(f.title)}</h3>
+      <div class="pk-ph"><span class="pk-tier big t${r.tier || "x"}">${r.tier || "–"}</span><div><h3>${escT(f.title)}</h3>
         <small>difficulty ${r.d10 ?? "?"}/10 · realism ${r.real ?? "?"}/10 · ${(c.tags || []).map(t => t.replace(/_/g, " ")).join(", ")} · ${parts(c)} parts${r.minutes ? " · ~" + r.minutes + " min" : ""}${r.rank ? " · rank #" + r.rank : ""}</small></div></div>
       ${r.tagline ? `<p class="pk-why">${esc(r.tagline)}</p>` : ""}
       <div class="pk-stmt"></div>
