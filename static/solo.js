@@ -275,14 +275,14 @@
   bar.innerHTML = `<button type="button" class="lb-spk" title="Speaker on/off (V)">${ic("volume-2")}</button>
     <button type="button" class="lb-key" title="Type to the interviewer (/)">${ic("keyboard")}</button>
     <input type="text" placeholder="Type to the interviewer…" maxlength="800" autocomplete="off">
-    <button type="submit" class="lb-send">${ic("send")}</button>`;
+    <button type="submit" class="lb-send" title="Send" aria-label="Send">${ic("send")}</button>`;
   document.body.append(bar);
   const spk = bar.querySelector(".lb-spk"), inp = bar.querySelector("input");
-  const open = v => { bar.classList.toggle("open", v); if (v) setTimeout(() => inp.focus(), 30); else inp.blur(); };
+  const open = v => { bar.classList.toggle("open", v); if (v) { inp.focus(); setTimeout(() => inp.focus(), 30); } else inp.blur(); };   // focus at once: keys typed straight away must not fire shortcuts
   bar.querySelector(".lb-key").onclick = () => open(!bar.classList.contains("open"));
-  let on = true;
+  let on = true, spkAt = 0;
   window.syncSpk = v => { on = v; spk.innerHTML = ic(v ? "volume-2" : "volume-x"); spk.classList.toggle("off", !v); };
-  spk.onclick = () => { const v = !on; window.syncSpk(v); post("spk", { on: v });
+  spk.onclick = () => { const v = !on; spkAt = Date.now(); window.syncSpk(v); post("spk", { on: v });
     try { if (document.body.classList.contains("mute")) localStorage.setItem("im-mute-spk", v ? "1" : "0"); } catch { } };
   bar.onsubmit = e => { e.preventDefault(); const t = inp.value.trim(); if (!t) return;
     post("inject", { text: t, typed: true }); inp.value = ""; open(false); };
@@ -310,6 +310,6 @@
     const pz = !!(typeof S !== "undefined" && S && S.paused);   // paused: no typing (it would not be recorded)
     bar.classList.toggle("paused", pz); if (pz && bar.classList.contains("open")) open(false);
     if (typeof S !== "undefined" && S) { document.body.classList.toggle("mute", !!S.mute);
-      if ("speaker_on" in S && on !== S.speaker_on) window.syncSpk(S.speaker_on); }
+      if ("speaker_on" in S && on !== S.speaker_on && Date.now() - spkAt > 2500) window.syncSpk(S.speaker_on); }   // a click is not undone by a state push still in flight
   }, 500);
 })();

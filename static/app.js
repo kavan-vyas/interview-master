@@ -230,14 +230,16 @@ function setState(s) {
   if (!live) return;
 
   // problem header
-  const key = (s.cart.id || s.phase) + s.unverified + "|" + (s.stage ?? 0);
+  const fq = (s.followup && s.followup.q) || "";      // his follow-up / variant is what they're answering now
+  const key = (s.cart.id || s.phase) + s.unverified + "|" + (s.stage ?? 0) + "|" + fq;
   if ($("#problem").dataset.k !== key) {
     $("#problem").dataset.k = key; $("#problem").innerHTML = "";
     const t = document.createElement("div"); t.className = "ttl";
     letters(t, s.phase === "personal" ? "Personal statement" : plainMath(s.cart.title || ""));
     $("#problem").append(t);
     if (s.unverified) { const b = document.createElement("span"); b.className = "badge no"; b.textContent = "unverified cartridge"; $("#problem").append(b); }
-    if (s.cart.statement) { const st = document.createElement("div"); st.className = "stmt"; mathText(st, partOnly(s.cart, s.stage || 0)); $("#problem").append(st); }
+    if (fq) { const st = document.createElement("div"); st.className = "stmt fu"; st.dataset.lab = "Follow-up"; mathText(st, fq); $("#problem").append(st); }
+    else if (s.cart.statement) { const st = document.createElement("div"); st.className = "stmt"; mathText(st, partOnly(s.cart, s.stage || 0)); $("#problem").append(st); }
   }
   // stages
   const ol = $("#stages"), sk = s.phase + s.stage + (s.cart.goals || []).length;

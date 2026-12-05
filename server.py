@@ -735,7 +735,8 @@ async def mic_test():
 async def mic_list():
     if not O.audio:
         return {"devices": [], "current": None, "audio": O.s["audio"]}
-    return {"devices": audio.Pipeline.inputs(), "current": getattr(O.audio, "device_name", None), "audio": O.s["audio"],
+    devs = await asyncio.to_thread(audio.Pipeline.inputs)     # PortAudio / CoreAudio can stall: never on the event loop
+    return {"devices": devs, "current": getattr(O.audio, "device_name", None), "audio": O.s["audio"],
             "open": not getattr(O.audio, "mic_off", False)}
 
 
@@ -748,7 +749,8 @@ def _spk(*a):
 
 @app.get("/api/speaker")
 async def spk_list():
-    return {"devices": [d for d in _spk("-a", "-t", "output").splitlines() if d], "current": _spk("-c", "-t", "output")}
+    a, c = await asyncio.gather(asyncio.to_thread(_spk, "-a", "-t", "output"), asyncio.to_thread(_spk, "-c", "-t", "output"))
+    return {"devices": [d for d in a.splitlines() if d], "current": c}       # subprocesses off the event loop: the live screen stays responsive
 
 
 @app.post("/api/speaker")
@@ -756,7 +758,7 @@ async def spk_set(body: dict):
     name = str(body.get("name", ""))
     if name not in (await spk_list())["devices"]:
         raise HTTPException(400, "unknown output device")
-    _spk("-s", name, "-t", "output")
+    await asyncio.to_thread(_spk, "-s", name, "-t", "output")
     return {"ok": True, "current": name}
 
 
@@ -773,7 +775,7 @@ async def mic_set(body: dict):
     if not O.audio:
         raise HTTPException(409, "audio is off")
     name = str(body.get("name", ""))
-    if name not in audio.Pipeline.inputs():
+    if name not in await asyncio.to_thread(audio.Pipeline.inputs):
         raise HTTPException(400, "unknown input device")
     await asyncio.to_thread(O.audio.choose, name)
     return {"ok": True, "current": name}

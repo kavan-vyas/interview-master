@@ -69,7 +69,9 @@
     q("minute").onclick = () => { post("action/minute"); open(false); window.toast?.("He'll stay quiet for 2 minutes", "error"); };
     q("question").onclick = () => { const st = S?.cart?.statement || ""; const d = document.createElement("div"); d.className = "lo-q";
       d.innerHTML = `<div><h4>${esc(S?.cart?.title || "Question")}</h4><p></p><button type="button" class="lo-btn">Close</button></div>`;
-      d.querySelector("p").textContent = st; window.renderMath?.(d); d.onclick = e => { if (e.target === d || e.target.closest("button")) d.remove(); };
+      d.querySelector("p").textContent = st;
+      if (S?.followup?.q) { const f = document.createElement("p"); f.className = "lo-fu"; f.textContent = "Now: " + S.followup.q; d.querySelector("p").after(f); }
+      window.renderMath?.(d); d.onclick = e => { if (e.target === d || e.target.closest("button")) d.remove(); };
       B.append(d); open(false); };
     q("qr").onclick = () => { window.__qrUntil = Date.now() + 60000; window.__qrForce = Date.now() + 60000; open(false); };
     q("board").onclick = () => window.open("/board", "im-board", "popup,width=1180,height=820");
@@ -81,7 +83,7 @@
       if (B.dataset.view !== "live" || e.metaKey || e.ctrlKey || e.target.matches("input,textarea,select")) return;
       if (e.key === "Escape" && !P.hidden) open(false);
     });
-    addEventListener("click", e => { if (!P.hidden && !P.contains(e.target) && e.target !== more) open(false); });
+    addEventListener("click", e => { if (e.isTrusted && !P.hidden && !P.contains(e.target) && !more.contains(e.target)) open(false); });   // the icon inside ⋯ is still ⋯; a row that forwards a click (Speaker) keeps the panel open
     setInterval(() => { if (B.dataset.view !== "live") P.hidden = true; }, 800);
   }, 300);
 })();

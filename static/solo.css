@@ -148,3 +148,5 @@ body.solo[data-view="live"] .stmt { color: var(--ink); opacity: .82; }   /* prob
 body[data-motion="flashy"] .lo-row input[type=range]::-webkit-slider-thumb { background: var(--leaf); border-color: #08100b; }
 .lo-row input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #2f6fd6; border: 2px solid #fff; }
 body[data-motion="calm"] .lo-row input[type=range] { filter: none; }
+.problem .stmt.fu::before { content: attr(data-lab); display: block; font: 600 10px var(--f-wide, inherit); letter-spacing: .16em; text-transform: uppercase; color: var(--acc-ui, var(--leaf)); margin-bottom: 4px; }
+.lo-q .lo-fu { margin-top: 10px; font-weight: 600; }
