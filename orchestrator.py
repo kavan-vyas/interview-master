@@ -72,6 +72,8 @@ class Orchestrator:
             "limit_s": 0, "paused": False, "pauses": 0, "paused_s": 0, "drill": None, "time_warned": False, "mute": False,
             "report_busy": False,
             "followup": None, "followups": [],      # his own follow-up / variant: the active question until resolved
+            "content_done_at": None,                # all bank content covered (banner shown once; later questions improvised)
+            "wrap": None,                           # wrap-up phase: {"at", "why", "turns"}
         }
         self._restored = False
 
@@ -125,6 +127,42 @@ class Orchestrator:
         await asyncio.sleep(12)
         if self.gen == gen and self.s["phase"] not in ("setup", "done") and getattr(self, "auto_end", None):
             await self.auto_end()
+
+    def wrap_due_s(self):
+        """Interview seconds at which wrap-up starts: IM_WRAP_MIN, or the time limit if that comes first."""
+        w = C.WRAP_MIN * 60
+        return min(w, self.s["limit_s"]) if self.s.get("limit_s") else w
+
+    async def start_wrap(self, why="time"):
+        """Wrap-up: he concludes the current question, asks for a summary and a reflection, gives final remarks and
+        ends the interview himself (finish_wrap). Capped at WRAP_CAP_MIN."""
+        if self.s.get("wrap") or self.s.get("time_up") or self.s["phase"] not in ("warmup", "main"):
+            return
+        self.s["wrap"] = {"at": self.now(), "why": why, "turns": 0}
+        self.s["pending_errors"], self.s["flag"] = [], None
+        self.hold_until = self.grace_until = 0
+        self.note("wrap", why=why)
+        await self.push_state()
+        try:
+            report.autosave(self)
+        except Exception as e:
+            print("autosave failed:", e, flush=True)
+        await self.request("wrap-up begins (time is nearly up): step (1) now: conclude the current question briefly, "
+                           "then ask them to summarise the whole problem and their approach in their own words", "PROBE")
+
+    async def finish_wrap(self, why):
+        """One clean end path (final remarks, the wrap-up cap, or the time limit): goodbye once, then the report."""
+        if self.s.get("time_up"):
+            return
+        self.s["time_up"] = True
+        self.note("wrap_end", why=why)
+        if why != "remarks":
+            last = (professor.state.get("last") or "").lower()
+            if not ("time" in last and "thank" in last):      # he already closed it: no second goodbye
+                await professor.emit(self, "We'll have to stop there. Thank you, that was very interesting.", "lead", "ACK",
+                                     "time up", must=True)
+        await self.send({"type": "timeup", "why": why})
+        asyncio.create_task(self._auto_end(self.gen))
 
     async def toast(self, text, kind="info"):
         await self.send({"type": "toast", "text": text, "kind": kind})
@@ -285,6 +323,10 @@ class Orchestrator:
             if self.s["solo"] and (not seg.get("typed") or not self.s.get("mute")):
                 professor.state["student_at"] = time.time()
             low = seg["text"].lower()
+            if (self.s["solo"] and self.s.get("content_done_at") is not None and not self.s.get("wrap")
+                    and re.search(r"\b(wrap (it |this |things )?up|can we (stop|finish|end)|finish (here|now|there)|end (it|the interview|here|now))\b", low)):
+                await self.start_wrap("student asked")      # bank content done: they may choose to close early
+                return
             if self.s.get("mute") and seg.get("typed"):
                 q = seg["text"].rstrip().endswith("?") or re.search(r"\b(hint|help|stuck|lost|explain|repeat|what|why|how|is it|correct|right)\b", low)
                 await self.request(f"student TYPED to you (mute interview, they work silently): \"{seg['text']}\". "
@@ -674,10 +716,10 @@ class Orchestrator:
                                "Stay SILENT unless this part is finished (then DONE: yes) or there is a clear error "
                                "(note it as ERR, say nothing yet: they get time to catch it).", speak=False)
         stall = now - max(bt, getattr(self, "_mute_hint", 0), self.s.get("stage_started") or 0)
-        if stall >= 180 and self.s["phase"] in LIVE:
+        if stall >= 180 and self.s["phase"] in LIVE and not self.s.get("wrap"):
             self._mute_hint = now
             await self.hint("board unchanged for 3 min (mute interview): one gentle written hint, smallest nudge")
-        due = [] if self.s.get("time_up") else [e for e in self.s["pending_errors"] if e["deadline"] <= now]
+        due = [] if self.s.get("time_up") or self.s.get("wrap") else [e for e in self.s["pending_errors"] if e["deadline"] <= now]
         if due and now - bt < 15 and now - due[0].get("t0", now) < 150:
             for e in due:                                      # still writing (maybe fixing it): look again
                 e.setdefault("t0", e["deadline"]); e["deadline"] = now + 15
@@ -702,18 +744,15 @@ class Orchestrator:
         now = time.time()
         if self.s["paused"]:
             return
-        if self.s["solo"] and self.s["limit_s"]:
-            left = self.s["limit_s"] - self.now()
-            if self.s["limit_s"] > 900 and left <= 300 and not self.s["time_warned"]:
-                self.s["time_warned"] = True      # must-speak ("time" + forced): delivered even mid-hold / mid-sentence
-                await self.request("time warning, about 5 minutes left: ask them to explain their whole solution clearly, as to a first-year", "PROBE")
-            if left <= 0 and not self.s.get("time_up"):
-                self.s["time_up"] = True
-                last = (professor.state.get("last") or "").lower()
-                if not ("time" in last and "thank" in last):      # he already closed it: no second goodbye
-                    await professor.emit(self, "That's time. Thank you, that was very interesting.", "lead", "ACK", "time up", must=True)
-                await self.send({"type": "timeup"})
-                asyncio.create_task(self._auto_end(self.gen))
+        if self.s["solo"]:
+            t, w = self.now(), self.s.get("wrap")
+            if not w and t >= self.wrap_due_s():
+                if self.s["phase"] in ("warmup", "main"):
+                    await self.start_wrap("time")
+                elif self.s["limit_s"] and t >= self.s["limit_s"]:
+                    await self.finish_wrap("time")      # personal section at the limit: plain time-up
+            elif w and t >= w["at"] + C.WRAP_CAP_MIN * 60:
+                await self.finish_wrap("cap")
         self.s["elapsed"] = round(self.now())
         ref = self.last_speech
         if self.s["solo"]:                                   # clock starts when the professor STOPS talking
@@ -739,14 +778,14 @@ class Orchestrator:
                 await self.show([dict(THINK_ALOUD)] + self.cards[1:3], f"{a}s silence: think-aloud prompt")
         if sil >= b and b not in self.fired:
             self.fired.add(b)
-            if self.s["hint_rung"].get(self.key(), 0) == 0:
+            if not self.s.get("wrap") and self.s["hint_rung"].get(self.key(), 0) == 0:
                 await self.hint(f"{b}s of silence")
-        if sil >= c and c not in self.fired:
+        if sil >= c and c not in self.fired and not self.s.get("wrap"):
             self.fired.add(c)
             self.adapt(-1, f"stuck past {C.STUCK_S}s")
             await self.request(f"{c}s of silence: offer a simpler case", "HINT", "smaller_case", urgent=True)
         # error hold expiry -> flag + nudge (never after time is up: nothing is scored past the goodbye)
-        due = [] if self.s.get("time_up") else [e for e in self.s["pending_errors"] if e["deadline"] <= now]
+        due = [] if self.s.get("time_up") or self.s.get("wrap") else [e for e in self.s["pending_errors"] if e["deadline"] <= now]
         busy = (now - self.last_speech < 15 or now < getattr(self, "hold_until", 0)
                 or (self.audio and (getattr(self.audio, "in_speech", False) or getattr(self.audio, "pending", 0) > 0)))
         if due and busy:                     # still working (maybe fixing it right now): look again later

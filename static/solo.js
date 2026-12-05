@@ -242,8 +242,20 @@
       cap.hidden = false; cap.classList.remove("in"); void cap.offsetWidth; cap.classList.add("in");
       clearTimeout(capT); capT = setTimeout(() => { if (!document.body.classList.contains("solo")) cap.hidden = true; }, 9000);
     }
-    if (m.type === "timeup") toast("Time's up. Writing your report…", "warn");
+    if (m.type === "timeup") toast(m.why === "remarks" ? "Interview over. Writing your report…" : "Time's up. Writing your report…", "warn");
+    if (m.type === "content_done" && (document.body.classList.contains("solo") || (typeof S !== "undefined" && S?.solo))) showDone();
   });
+  /* all bank content covered: a calm, once-only banner (the server keeps it in live.json, so a resume never re-shows it) */
+  const done = document.createElement("div"); done.className = "cdone"; done.hidden = true; done.setAttribute("role", "status");
+  done.innerHTML = `<p><b>Main content covered.</b> Anything further is improvised follow-up, not from the problem bank. You can end now.</p>
+    <button type="button" class="btn cd-end">${ic("square")}End interview</button>
+    <button type="button" class="cd-x" title="Dismiss" aria-label="Dismiss">${ic("x")}</button>`;
+  document.body.append(done);
+  const showDone = () => { done.hidden = false; done.classList.remove("in"); void done.offsetWidth; done.classList.add("in"); };
+  done.querySelector(".cd-x").onclick = () => { done.hidden = true; };
+  done.querySelector(".cd-end").onclick = () => { done.hidden = true; document.querySelector("#endBtn")?.click(); };
+  const wrapP = document.createElement("div"); wrapP.className = "wrap-pill"; wrapP.hidden = true; wrapP.textContent = "Wrapping up";
+  document.body.append(wrapP);
   const clock = $("#elapsed");
   const sclock = document.createElement("div"); sclock.className = "solo-clock"; sclock.hidden = true; document.body.append(sclock);   // solo: time left, small
   setInterval(() => {   // keep the deck in step with the server's main problem (e.g. a pinned test problem)
@@ -253,6 +265,9 @@
   setInterval(() => {
     if (typeof S === "undefined" || !S) return;
     veil.hidden = !(S.paused && document.body.dataset.view === "live");
+    const liveNow = document.body.dataset.view === "live" && ["personal", "warmup", "main"].includes(S.phase);
+    wrapP.hidden = !(liveNow && S.wrap);
+    if (!liveNow || S.wrap) done.hidden = true;
     if (document.body.dataset.view !== "live" || S.phase === "setup") cap.hidden = true;   // no stale caption off the live screen
     if (S.limit_s && document.body.dataset.view === "live" && clock && S.phase !== "wrapup") {
       const left = Math.max(0, S.limit_s - (S.elapsed || 0));

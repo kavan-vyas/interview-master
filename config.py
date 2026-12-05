@@ -27,6 +27,10 @@ GATE_MODEL = _env("GATE_MODEL", "haiku")
 WRITER_MODEL = _env("WRITER_MODEL", "sonnet")
 GATE_TIMEOUT = _env("GATE_TIMEOUT", 25.0, float)
 WRITER_TIMEOUT = _env("WRITER_TIMEOUT", 60.0, float)
+# wrap-up: at WRAP_MIN elapsed (pauses never count) he concludes, asks for a summary + a reflection, then ends;
+# WRAP_CAP_MIN later it ends by itself whatever happened
+WRAP_MIN = _env("WRAP_MIN", 40.0, float)
+WRAP_CAP_MIN = _env("WRAP_CAP_MIN", 6.0, float)
 
 PORT = int(os.environ.get("IM_PORT") or os.environ.get("PORT") or 8000)   # IM_PORT (PORT accepted too); ci.sh uses the same
 WHISPER_URL = _env("WHISPER_URL", "http://127.0.0.1:8080/inference")

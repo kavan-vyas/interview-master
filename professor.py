@@ -53,6 +53,7 @@ ERROR: <suspected error on board/speech, or empty>
 FIXED: yes|no   (the student fixed an error flagged earlier)
 DONE: yes|no    (the CURRENT QUESTION is now complete: your open follow-up if there is one, else the current part)
 ESCALATE: yes|no (only if you are unsure and a deeper look is needed; leave SAY empty then)
+END: yes|no     (only in the WRAP-UP phase: yes when SAY is your final remarks and the interview is over)
 BOARD: <one line: your reading of the board>"""
 
 state = {"spans": [], "proc": None, "last": "", "busy": False, "epoch": 0}
@@ -408,7 +409,7 @@ _PLACEHOLDER = re.compile(r"[\s(\[<{]*(silent|silence|stay silent|staying silent
 def parse(txt):
     r = {}
     for line in txt.splitlines():
-        m = re.match(r"\s*(WHO|SAY|TYPE|ERROR|FIXED|DONE|ESCALATE|BOARD):\s*(.*)", line)
+        m = re.match(r"\s*(WHO|SAY|TYPE|ERROR|FIXED|DONE|ESCALATE|END|BOARD):\s*(.*)", line)
         if m:
             r[m.group(1).lower()] = m.group(2).strip()
     yes = lambda k: r.get(k, "").lower().startswith("y")
@@ -417,12 +418,12 @@ def parse(txt):
         say = ""                              # "(silent)", "SILENT", "-", "<empty>": the model meant silence
     return {"who": r.get("who", "lead"), "say": say, "type": (r.get("type") or "PROBE").split("|")[0].upper(),
             "error": "" if r.get("error", "").lower() in ("", "none", "-", "empty", "no") else r["error"],
-            "self_corrected": yes("fixed"), "stage_done": yes("done"), "escalate": yes("escalate"), "board": r.get("board", "")}
+            "self_corrected": yes("fixed"), "stage_done": yes("done"), "escalate": yes("escalate"), "end": yes("end"), "board": r.get("board", "")}
 
 
 FAST = Brain(C.GATE_MODEL)     # Haiku: quick acks, silence/writing nudges, end-of-turn judgements
 DEEP = Brain(C.WRITER_MODEL)   # Sonnet: hints, errors, questions, stage changes
-DEEP_KEYS = ("hint", "error", "asked", "stage", "finished", "explain", "time", "repeat", "end of turn")  # Sonnet is ~1 s warm; Haiku only for nudges
+DEEP_KEYS = ("wrap", "hint", "error", "asked", "stage", "finished", "explain", "time", "repeat", "end of turn")  # Sonnet is ~1 s warm; Haiku only for nudges
 
 
 async def warm_brains():
@@ -466,9 +467,46 @@ def followup_block(o):
     return "\n".join(out)
 
 
+def content_covered(o):
+    """All of the bank's material is done: the last written part is finished and, if the cartridge lists follow-ups
+    for this level, at least one follow-up has been resolved too."""
+    if o.s.get("phase") != "main" or not o.s.get("stage_ready") or not last_part(o) or not o.cart:
+        return False
+    ext = o.cart.get("extensions") or {}
+    ideas = ext.get(str(o.level)) or ext.get(o.level) or []
+    done = sum(1 for f in (o.s.get("followups") or []) if f.get("resolved"))
+    return done >= min(1, len(ideas))
+
+
+async def maybe_content_done(o):
+    """Once per session (kept in live.json): mark the point after which his questions are improvised."""
+    if o.s.get("content_done_at") is not None or not content_covered(o):
+        return
+    o.s["content_done_at"] = o.now()
+    o.note("content_done")
+    if not o.s.get("wrap"):
+        await o.send({"type": "content_done", "at": o.s["content_done_at"]})
+    _save(o)
+
+
+def wrap_block(o):
+    w = o.s.get("wrap")
+    if not w:
+        return ""
+    n = w.get("turns", 0)
+    return (f"WRAP-UP PHASE (began at {_mmss(w.get('at'))}: the interview is nearly over). Open NO new material: no new part, "
+            "no new follow-up, no new variant, no hints towards new results. One step per turn, in order:\n"
+            "(1) bring the current question to a conclusion: agree or state the result, or if it is unresolved give the key "
+            "idea in one or two sentences; then ask them to summarise the whole problem and their approach in their own words.\n"
+            "(2) once they have summarised, ask ONE short reflective question (what was hardest, how they would generalise it). "
+            "At most one more after their answer.\n"
+            "(3) then brief final remarks (two or three sentences: one real strength, one thing to work on, thanks) with END: yes.\n"
+            f"Your wrap-up lines so far: {n}." + (" Give your final remarks NOW, with END: yes." if n >= 4 else ""))
+
+
 def context(o, reason, rung):
     tail = ai.fmt_lines(o.transcript[-25:]) or "(nothing said yet)"
-    fu = followup_block(o)
+    fu = wrap_block(o) or followup_block(o)
     rung_txt = ai.RUNG_TEXT.get(rung, "") if rung else ""
     ext = ((o.cart or {}).get("extensions") or {})
     ideas = ext.get(str(o.level)) or ext.get(o.level) or []
@@ -521,6 +559,8 @@ def fallback_line(o, reason, rung=None):
             if k == 0:
                 return "Here's the question. " + txt + (" Work on it on the board." if mute else " Talk me through your first thoughts.")
             return "Next part. " + txt
+    if o.s.get("wrap") and "wrap" in low:
+        return "We're nearly out of time. Could you sum up the whole problem and your approach to it, in your own words?"
     fu = o.s.get("followup")
     if fu and any(x in low for x in ("resum", "pose this", "which question")):
         return "Back to the question I asked: " + fu["q"]
@@ -603,7 +643,9 @@ async def _emit_voice(o, text, who, typ, reason, t_line, gen, must=False):
         o.cards, o.card_reason = [card], reason
         o.note("cards", reason=reason, cards=[text], who=who, typ=typ)
         await o.send({"type": "cards", "cards": [card], "reason": "Professor: " + reason, "level": o.level})
-        await o.add_segment({"speaker": "I", "text": text, "conf": 1.0, "spk_conf": 1.0, "prof": True, "who": who})
+        await o.add_segment({"speaker": "I", "text": text, "conf": 1.0, "spk_conf": 1.0, "prof": True, "who": who,
+                             **({"wrap": True} if o.s.get("wrap") else
+                                {"improvised": True} if o.s.get("content_done_at") is not None else {})})
         state["line_at"] = time.time()
         await v
         state["line_end"] = time.time()
@@ -727,6 +769,14 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
         known = [x["note"] for x in o.s["pending_errors"]] + [o.s.get("flag") or ""] + [x["note"] for x in log.get("errors", [])]
         if err and not r.get("self_corrected") and not any(_same_error(err, k) for k in known if k):
             o.s["pending_errors"].append({"note": err, "t": o.now(), "deadline": time.time() + o.s["hold_s"]})
+        if o.s.get("wrap"):                       # wrap-up: no parts, no follow-ups; his final remarks end it
+            if spoke["v"]:
+                o.s["wrap"]["turns"] = o.s["wrap"].get("turns", 0) + 1
+                if r.get("end") or said_r.get("end"):
+                    asyncio.create_task(o.finish_wrap("remarks"))
+            elif must["v"]:
+                await emit(o, fallback_line(o, reason, rung), "lead", "PROBE", reason, must=True)
+            return
         fu = o.s.get("followup")
         since = fu["at"] if fu else log.get("start", 0)
         said = [x for x in o.transcript if x["speaker"] == "S" and x["t"] >= since]
@@ -771,6 +821,7 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
               and ("(finished)" in reason or (asked_q and ((r.get("type") or "").upper() == "EXTEND"
                                                           or "wants extensions" in reason)))):
             set_followup(o, line)                       # a follow-up / variant he posed: the active question now
+        await maybe_content_done(o)
         if not spoke["v"] and not must["v"] and reason.startswith("end of turn") and _live(o, epoch) and not hushed():
             await _backchannel(o)
         if must["v"] and not spoke["v"]:                 # guaranteed prompt

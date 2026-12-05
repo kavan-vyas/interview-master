@@ -28,7 +28,8 @@ def transcript_md(o, bg=True):
                 if bg:
                     lines.append(f"_[{mmss(s['t'])}] Background voice (not sent to the interviewer): {s['text']}_")
                 continue
-            lines.append(f"**[{mmss(s['t'])}] {NAMES.get(s['speaker'], s['speaker'])}:** {s['text']}")
+            tag = " _(wrap-up)_" if s.get("wrap") else " _(improvised, beyond the problem bank)_" if s.get("improvised") else ""
+            lines.append(f"**[{mmss(s['t'])}] {NAMES.get(s['speaker'], s['speaker'])}:**{tag} {s['text']}")
     return "\n".join(lines) + "\n"
 
 
@@ -54,6 +55,16 @@ def _head(o, smd):
     note = (f"_Interrupted at {mmss(o.now())}: the dashboard was closed or the app stopped mid-interview. "
             "Resume it from the start screen to finish it; this report covers what happened so far._\n\n"
             if o.s.get("interrupted") else "")
+    if o.s.get("content_done_at") is not None:
+        note += (f"_All bank content covered at {mmss(o.s['content_done_at'])}; later questions were improvised by the "
+                 "interviewer, not from the problem bank._\n\n")
+    w = o.s.get("wrap")
+    if w:
+        why = {"time": "time", "student asked": "the student asked to finish"}.get(w.get("why"), w.get("why") or "time")
+        end = next((e for e in reversed(o.log) if e.get("kind") == "wrap_end"), None)
+        how = {"remarks": "the interviewer's final remarks", "cap": "the wrap-up time cap", "time": "the time limit"}.get(
+            (end or {}).get("why"), "")
+        note += f"_Wrap-up began at {mmss(w.get('at'))} ({why})" + (f"; ended by {how}" if how else "") + "._\n\n"
     return (f"# Mock interview report\n\n{time.strftime('%d %B %Y, %H:%M')} · {mmss(o.now())} total · "
             f"main: `{o.s['main_id']}` · warm-up: `{o.s['warmup_id'] or '-'}` · final level {o.level}/5\n\n{note}"
             f"{metrics.md(dict(metrics.compute(o), mute=bool(o.s.get('mute'))))}\n## Per stage\n\n{smd}\n\n")
