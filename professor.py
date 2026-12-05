@@ -762,7 +762,8 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
                 asyncio.create_task(o.request("student appears to have finished this stage; extend"
                                               + (f" (you just said: \"{line}\": no second 'good', pose it directly)" if line else "")))
         elif (spoke["v"] and line and o.s["phase"] in ("warmup", "main")
-              and ("(finished)" in reason or (asked_q and (r.get("type") or "").upper() == "EXTEND"))):
+              and ("(finished)" in reason or (asked_q and ((r.get("type") or "").upper() == "EXTEND"
+                                                          or "wants extensions" in reason)))):
             set_followup(o, line)                       # a follow-up / variant he posed: the active question now
         if not spoke["v"] and not must["v"] and reason.startswith("end of turn") and _live(o, epoch) and not hushed():
             await _backchannel(o)
@@ -794,7 +795,9 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
 
 def set_followup(o, q):
     """His follow-up / variant becomes the active question (shown on screen, kept in every prompt) until resolved."""
-    q = re.sub(r"^(?:(?:good|right|okay|ok|yes|nice|great|fine|sure|mm-hm)[.,!]\s+)+", "", plain(q), flags=re.I) or plain(q)
+    q = re.sub(r"^(?:(?:good|right|okay|ok|yes|nice|great|fine|sure|mm-hm)(?:[.,!]+\s*|$))+", "", plain(q), flags=re.I).strip()
+    if len(q.split()) < 3:                         # a bare "Good." / "Right, okay." is no question to work on
+        return
     cur = o.s.get("followup")
     if cur and cur.get("q") == q:
         return

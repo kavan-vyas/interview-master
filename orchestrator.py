@@ -18,6 +18,8 @@ HELP = re.compile(r"\b(i['’]?m (really |completely |totally |a bit |kind of )?
                   r"|i (don['’]?t|do not) know (how|where) to (even )?(start|begin|approach|proceed|go from here)"
                   r"|(can|could|may) (i|you) (please )?(have|get|give( me)?) (a|another|some|any) (hint|clue|nudge)"
                   r"|any hints?|(a|another) hint,? please|hint please|help me|where (do|should) i (even )?start)\b")
+DUNNO = re.compile(r"^\W*(um+\W+|uh+\W+|erm?\W+|hmm+\W+|honestly\W+|sorry\W+)*(i\W*(really |honestly )?(don['’]?t|do not|dunno)( really)? know|"
+                   r"i dunno|dunno|no idea|not sure|i['’]?m not sure|i have no idea|no clue|i['’]?ve no idea)\W*$")
 LIVE = ("personal", "warmup", "main")
 THINK_ALOUD = {"type": "PROBE", "text": "Talk me through what you're thinking right now, even if it's half-formed.",
                "latex": "", "spoken": "", "local": True}
@@ -298,7 +300,7 @@ class Orchestrator:
                 self.hold_until = time.time() + 25      # mid-thought: don't jump in
             elif self.s["solo"] and (len(low.split()) >= 6 or re.search(r"\b(answer|so|therefore|hence)\b.*\b(is|=|equals?|get|got)\b", low)):
                 self.hold_until = 0                     # they're back with real content: judge normally again
-            if self.s["solo"] and HELP.search(low):
+            if self.s["solo"] and (HELP.search(low) or DUNNO.match(low)):
                 self.hold_until = 0
                 await self.hint("student asked for help / said they're stuck")
             elif self.s["solo"] and any(k in low for k in ("repeat that", "say that again", "repeat the question", "pardon", "say again")):
@@ -555,9 +557,7 @@ class Orchestrator:
             self.hold_until = self.grace_until = time.time() + 120
             self.fired = set()
             await professor.shh()
-        elif a == "extend":
-            if log:
-                log["extensions"] += 1
+        elif a == "extend":                       # counted once, when his follow-up is posed (set_followup)
             await self.request("interviewer wants extensions", "EXTEND", urgent=True)
         elif a == "refresh":
             await self.request("interviewer pressed refresh", urgent=True)
