@@ -197,7 +197,7 @@ function on(m) {
       break;
     case "state": setState(m.state); break;
     case "seg": addLine(m.seg); break;
-    case "seg_update": { const el = $(`.ln[data-id="${m.seg.id}"]`); if (el) el.replaceWith(lineEl(m.seg)); break; }
+    case "seg_update": { const el = $(`.ln[data-id="${m.seg.id}"]`); if (el) el.replaceWith(lineEl(m.seg)); dispatchEvent(new CustomEvent("im-msg", { detail: m })); break; }
     case "cards": renderCards(m.cards, true); break;
     case "phase": sweep(m.phase === "wrapup" ? "Wrap-up" : (m.title && m.title.startsWith("Stage") ? m.title : ({ personal: "Personal", warmup: "Warm-up", main: "Main problem" })[m.phase] || m.phase)); break;
     case "toast": toast(m.text, m.kind); break;
@@ -305,13 +305,20 @@ function renderCards(cards, animate) {
 }
 
 /* ---------------- transcript ---------------- */
-const CYCLE = { I: "S", S: "?", "?": "I" };
+const CYCLE = { I: "S", S: "?", "?": "I", B: "S" };
+/* background voice (speaker B): a quieter talker nearby, tagged by the level gate. Kept and shown dimmed, never sent
+   to the interviewer; a click on the line makes it the student's after all */
+window.claimSeg = id => api(`seg/${id}/claim`, {});
 function lineEl(s) {
-  const d = document.createElement("div");
-  d.className = `ln ${s.speaker}${s.conf < .55 ? " low" : ""}`; d.dataset.id = s.id;
+  const d = document.createElement("div"), bg = s.speaker === "B";
+  d.className = `ln ${s.speaker}${s.conf < .55 ? " low" : ""}${bg ? " bg" : ""}`; d.dataset.id = s.id;
   d.innerHTML = `<time>${mmss(s.t)}</time><span class="who" title="click to change speaker">${esc(s.speaker)}</span><span class="tx"></span>`;
   words($(".tx", d), s.text);
-  $(".who", d).onclick = () => api(`seg/${s.id}/speaker`, { speaker: CYCLE[s.speaker] });
+  if (bg) {
+    const tag = document.createElement("small"); tag.className = "bgtag"; tag.textContent = "background"; $(".tx", d).prepend(tag, " ");
+    d.title = "Someone else talking nearby: not sent to the interviewer. Click if it was you.";
+    d.onclick = () => window.claimSeg(s.id);
+  } else $(".who", d).onclick = () => api(`seg/${s.id}/speaker`, { speaker: CYCLE[s.speaker] });
   return d;
 }
 function addLine(s) { const L = $("#lines"); L.append(lineEl(s)); L.scrollTop = L.scrollHeight; }

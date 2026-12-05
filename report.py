@@ -6,7 +6,7 @@ import ai
 import config as C
 import metrics
 
-NAMES = {"I": "Interviewer", "S": "Student", "?": "?"}
+NAMES = {"I": "Interviewer", "S": "Student", "?": "?", "B": "Background voice"}
 
 
 def mmss(t):
@@ -14,7 +14,8 @@ def mmss(t):
     return f"{t // 60:02d}:{t % 60:02d}"
 
 
-def transcript_md(o):
+def transcript_md(o, bg=True):
+    """bg=False: leave out background-voice lines (the AI narrative judges the student only)."""
     lines = ["# Transcript", ""]
     phase = None
     for ev in sorted(o.log + [{"t": s["t"], "kind": "_seg", "seg": s} for s in o.transcript], key=lambda e: e["t"]):
@@ -23,6 +24,10 @@ def transcript_md(o):
             lines += ["", f"## {phase.title()}" + (f" ({ev.get('cart')})" if ev.get("cart") else ""), ""]
         elif ev["kind"] == "_seg":
             s = ev["seg"]
+            if s.get("speaker") == "B":
+                if bg:
+                    lines.append(f"_[{mmss(s['t'])}] Background voice (not sent to the interviewer): {s['text']}_")
+                continue
             lines.append(f"**[{mmss(s['t'])}] {NAMES.get(s['speaker'], s['speaker'])}:** {s['text']}")
     return "\n".join(lines) + "\n"
 
@@ -62,7 +67,7 @@ def quick_md(o):
 async def build(o):
     """Always generate the full report (in memory). Consent only decides whether it hits disk."""
     gen = getattr(o, "gen", None)
-    tmd, smd = transcript_md(o), stats_md(o)
+    tmd, smd = transcript_md(o, bg=False), stats_md(o)
     if o.s.get("mute"):
         boards = [f"[{mmss(e['t'])}] board: {e.get('text', '')}" for e in o.log if e.get("kind") == "board_seen"]
         smd = ("MUTE INTERVIEW: the student was somewhere they could not talk; they worked on the board and typed. "

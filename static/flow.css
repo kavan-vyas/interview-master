@@ -57,6 +57,12 @@ body.solo[data-view="live"] .hud { display: block; position: fixed; left: 0; rig
 .hud-txt { font-size: 18px; color: var(--ink); opacity: .8; line-height: 1.4; }
 .hud.in .hud-txt { animation: msgIn .4s ease; }
 .hud-txt.partial { opacity: .55; }
+.hud-me.bg { pointer-events: auto; cursor: pointer; }
+.hud-me.bg .hud-txt { opacity: .35; font-style: italic; }
+.hud-me.bg small { display: inline-flex; align-items: center; gap: 8px; }
+.hud-mine { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 99px; letter-spacing: .06em; transition: transform .3s var(--spring, ease), border-color .2s; }
+.hud-mine .ic { width: 12px; height: 12px; }
+.hud-me.bg:hover .hud-mine { border-color: var(--leaf); color: var(--ink); transform: scale(1.06); }
 
 /* iPad connect step before a solo interview */
 .qrstep { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: rgba(0,0,0,.45); backdrop-filter: blur(6px); }

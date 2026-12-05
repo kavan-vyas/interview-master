@@ -139,10 +139,17 @@ window.typeOut = (el, text, done, dur) => {   // dur (s): pace to the voice
   /* live words while you speak (small whisper, ~3 updates/s); the final line replaces them instantly */
   let pseq = -1;
   addEventListener("im-msg", e => { const m = e.detail; if (m.type !== "partial" || m.seq < pseq) return;
-    if (m.seq !== pseq) { pseq = m.seq; h.classList.remove("in"); void h.offsetWidth; h.classList.add("in"); }
+    if (m.seq !== pseq) { pseq = m.seq; h.classList.remove("in"); void h.offsetWidth; h.classList.add("in"); bgMode(null); }
     clearInterval(txt._tw); txt.textContent = m.text; txt.classList.add("partial"); });
+  /* background voice: shown dimmed under "Background", a click makes it yours (then the professor hears it) */
+  const me = h.querySelector(".hud-me"), who = me.querySelector("small");
+  const bgMode = (seg) => { const bg = !!seg && seg.speaker === "B"; me.classList.toggle("bg", bg); me.dataset.id = bg ? seg.id : "";
+    who.innerHTML = bg ? `Background voice <span class="hud-mine">${ic("check")} It was me</span>` : "You";
+    me.title = bg ? "Someone else talking nearby: not sent to the interviewer. Click if it was you." : ""; };
+  me.onclick = () => { if (me.classList.contains("bg") && me.dataset.id) window.claimSeg?.(+me.dataset.id); };
+  addEventListener("im-msg", e => { const m = e.detail; if (m.type === "seg_update" && m.seg && String(m.seg.id) === me.dataset.id && m.seg.speaker !== "B") bgMode(null); });
   if (a0) window.addLine = seg => { a0(seg); if (seg && seg.speaker !== "I") {
-    clearInterval(txt._tw); txt.classList.remove("partial");
+    clearInterval(txt._tw); txt.classList.remove("partial"); bgMode(seg);
     if (pseq >= 0) txt.textContent = seg.text; else window.typeOut(txt, seg.text);
     pseq = Math.max(pseq, 0); } };
 })();

@@ -36,7 +36,7 @@ def compute(o):
         "fillers": sum(len(FILL.findall(s["text"])) for s in stud),
         "filler_top": _top_fillers(stud),
         "talk_min": max(0.1, words / WPS / 60),
-        "longest_quiet_s": round(longest_quiet), "pauses": o.s.get("pauses", 0), "paused_s": o.s.get("paused_s", 0),
+        "longest_quiet_s": round(longest_quiet), "bg_lines": sum(1 for s in segs if s.get("speaker") == "B"), "pauses": o.s.get("pauses", 0), "paused_s": o.s.get("paused_s", 0),
     }
     return m
 
@@ -87,4 +87,7 @@ def md(m):
                 rows[i] = (r[0], "n/a: mute interview (written only)", NA, r[3])
     out = ["## Checklist: what Cambridge assesses", "", "| Criterion | You | | Why it matters |", "|---|---|---|---|"]
     out += [f"| {a} | {b} | {c} | {d} |" for a, b, c, d in rows]
-    return "\n".join(out) + "\n\n_n/a = no chance to show it this session (not counted)._\n"
+    bg = m.get("bg_lines") or 0
+    note = (f"\n_Background voices: {bg} quieter line(s) set aside as someone else talking nearby "
+            "(kept in the transcript, not sent to the interviewer, not scored)._\n" if bg else "")
+    return "\n".join(out) + "\n\n_n/a = no chance to show it this session (not counted)._\n" + note

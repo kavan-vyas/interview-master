@@ -13,6 +13,7 @@
         <label class="lo-row"><span>Speaker</span><button type="button" data-a="spk" class="lo-tg"></button></label>
         <label class="lo-row solo-only"><span>Mute interview <i>write + type, no talking</i></span><button type="button" data-a="mute" class="lo-tg"></button></label>
         <label class="lo-row"><span>Mic</span><select data-a="mic"></select></label>
+        <label class="lo-row solo-only" title="Quieter voices nearby are kept but dimmed and not sent to the interviewer"><span>Background voices <i>dim quieter talkers</i></span><button type="button" data-a="bg" class="lo-tg"></button></label>
         <label class="lo-row"><span>Output</span><select data-a="out"></select></label>
         <label class="lo-row solo-only"><span>Voice</span><select data-a="voice">
           <option value="bm_george">George</option><option value="bm_fable">Fable</option><option value="bm_lewis">Lewis</option>
@@ -45,12 +46,16 @@
       const m = !!(typeof S !== "undefined" && S?.mute); q("mute").classList.toggle("on", m); q("mute").textContent = m ? "On" : "Off";
       P.classList.toggle("is-solo", B.classList.contains("solo"));
     };
+    let bgOn = true;
+    const paintBg = () => { q("bg").classList.toggle("on", bgOn); q("bg").textContent = bgOn ? "On" : "Off"; };
+    const loadBg = async () => { const j = await get("bg_gate"); if ("on" in j) { bgOn = !!j.on; paintBg(); } };
+    q("bg").onclick = async () => { bgOn = !bgOn; paintBg(); const j = await post("bg_gate", { on: bgOn }); if ("on" in j) { bgOn = !!j.on; paintBg(); } };
     const fill = async (refresh) => {
       const j = refresh ? await post("mic/refresh") : await get("mic"), o = refresh ? j.speakers : await get("speaker");
       q("mic").innerHTML = (j.devices || []).map(d => `<option ${d === j.current ? "selected" : ""}>${d}</option>`).join("") || "<option>none</option>";
       q("out").innerHTML = ((o || {}).devices || []).map(d => `<option ${d === o.current ? "selected" : ""}>${d}</option>`).join("") || "<option>system default</option>";
     };
-    const open = v => { paint.local = false; P.hidden = !v; more.classList.toggle("on", v); if (v) { fill(); paint();
+    const open = v => { paint.local = false; P.hidden = !v; more.classList.toggle("on", v); if (v) { fill(); paint(); loadBg();
       q("voice").value = ls("im-voice") || "bm_george"; q("speed").value = ls("im-speed") || "1.12"; P.querySelector('[data-v="speed"]').textContent = (+q("speed").value).toFixed(2) + "×"; } };
     more.onclick = () => open(P.hidden);
     const oldSync = window.syncSpk; window.syncSpk = v => { spkOn = v; oldSync?.(v); paint(); };

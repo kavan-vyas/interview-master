@@ -55,6 +55,13 @@ ENROL_S = _env("ENROL_S", 10.0, float)
 SPK_THRESH = _env("SPK_THRESH", 0.30, float)
 SPK_MARGIN = _env("SPK_MARGIN", 0.05, float)
 SPK_ADAPT = _env("SPK_ADAPT", 0.55, float)   # >= this: update voice print
+# background-voice gate: a segment whose median voiced level is BG_MARGIN_DB below the student's running level
+# is tagged "background" (kept, shown dimmed, not sent to the professor). Never gates on length.
+BG_MARGIN_DB = _env("BG_MARGIN_DB", 9.0, float)
+BG_MIN_SEGS = _env("BG_MIN_SEGS", 3, int)        # fewer accepted segments than this: level unsure, no gating
+BG_KEEP = _env("BG_KEEP", 12, int)               # rolling median over this many recent accepted segments
+BG_CONT_S = _env("BG_CONT_S", 1.5, float)        # starts this soon after the student's line and < BG_CONT_DB down:
+BG_CONT_DB = _env("BG_CONT_DB", 15.0, float)     #   the student tailing off, not a bystander
 
 # rules
 HOLD_S = _env("HOLD_S", 45, int)           # error hold, 30..60

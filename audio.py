@@ -246,6 +246,74 @@ def ensure_whisper(timeout=90):
     raise RuntimeError("whisper-server did not come up in time")
 
 
+def chunk_db(ch):
+    """dBFS of one block (RMS). Digital silence -> -100."""
+    return float(20 * np.log10(np.sqrt(np.mean(np.square(ch, dtype=np.float64))) + 1e-5))
+
+
+GATE_FILE = C.SESSIONS / "_bg_gate.txt"
+
+
+def gate_saved_on():
+    try:
+        return GATE_FILE.read_text().strip() != "off"
+    except Exception:
+        return True
+
+
+def gate_save_on(on):
+    try:
+        GATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        GATE_FILE.write_text("on" if on else "off")
+    except Exception as e:
+        print("bg gate setting not saved:", e, flush=True)
+
+
+class LevelGate:
+    """Background-voice gate. The student is the closest talker, so the loudest: keep a running estimate of their
+    speech level (rolling median of the median voiced-frame dBFS of recent accepted segments) and tag a segment
+    "background" when it sits more than `margin` dB below it. Tag, never drop; never gate on length.
+    Too few segments yet -> unsure -> no gating. Segments in the grey zone (passed, but more than half the margin
+    down) do not feed the estimate, so it does not drift down to bystanders; a line the student claims does."""
+
+    def __init__(self, margin=None, min_segs=None, keep=None, on=True):
+        from collections import deque
+        self.margin = C.BG_MARGIN_DB if margin is None else margin
+        self.min_segs = C.BG_MIN_SEGS if min_segs is None else min_segs
+        self.hist = deque(maxlen=C.BG_KEEP if keep is None else keep)
+        self.on, self.last_ok_end, self.n_bg = on, 0.0, 0
+
+    def reset(self):
+        self.hist.clear()
+        self.last_ok_end, self.n_bg = 0.0, 0
+
+    def ref(self):
+        return float(np.median(self.hist)) if len(self.hist) >= self.min_segs else None
+
+    def judge(self, seg_db, t_start=None):
+        """-> (background?, reference dB or None)."""
+        r = self.ref()
+        if not self.on or r is None or seg_db is None:
+            return False, r
+        drop = r - seg_db
+        if drop <= self.margin:
+            return False, r
+        if t_start is not None and 0 <= t_start - self.last_ok_end <= C.BG_CONT_S and drop < C.BG_CONT_DB:
+            return False, r                  # straight after their own line, not far down: the student tailing off
+        self.n_bg += 1
+        return True, r
+
+    def accept(self, seg_db, t_end=None, force=False):
+        """A segment that is the student's (passed the gate with real text, or claimed by a click)."""
+        if t_end:
+            self.last_ok_end = max(self.last_ok_end, t_end)
+        if seg_db is None:
+            return
+        r = self.ref()
+        if force or r is None or seg_db >= r - self.margin / 2:
+            self.hist.append(float(seg_db))
+
+
 class Pipeline:
     def __init__(self, on_segment, on_activity, on_level, on_enrolled):
         self.on_segment, self.on_activity = on_segment, on_activity
@@ -264,6 +332,12 @@ class Pipeline:
         self.on_partial = None              # live words while speaking (set by the server)
         self.ppool = ThreadPoolExecutor(1)
         self._pseq, self._pbusy, self._plast, self.partial_ok = 0, False, 0.0, False
+        self.gate = LevelGate(on=gate_saved_on())
+        try:
+            from tts import voice
+            self._playing = voice.playing
+        except Exception:
+            self._playing = lambda: False   # noqa: E731
 
     # ---------- setup ----------
     def load(self):
@@ -321,6 +395,7 @@ class Pipeline:
 
     def open_mic(self):
         self.mic_off = False
+        self.gate.reset()                  # new interview: learn the student's level afresh (distance, mic, room)
         self.open(getattr(self, "device_name", None))
 
     def open(self, name=None):
@@ -354,6 +429,7 @@ class Pipeline:
     def choose(self, name):
         self.MIC_FILE.parent.mkdir(parents=True, exist_ok=True)
         self.MIC_FILE.write_text(name)
+        self.gate.reset()                  # another mic: levels are not comparable
         self.open(name)
 
     def _watch(self):
@@ -432,6 +508,8 @@ class Pipeline:
     def _run(self):
         pre = []                         # 200 ms pre-roll
         buf, speaking, quiet, last_lvl = [], False, 0, 0
+        vdb, played = [], False          # dBFS of voiced blocks in this segment; professor audible during it
+        clk = 0.0                        # audio clock (s of mic audio seen): gate timing, immune to queue backlog
         end_chunks = int(C.END_SILENCE_S * C.SR / C.VAD_CHUNK)
         while not self._stop.is_set():
             try:
@@ -442,6 +520,7 @@ class Pipeline:
             if now - last_lvl > 0.08 and not self.enrol_role:
                 self.on_level(float(np.sqrt(np.mean(ch ** 2))))
                 last_lvl = now
+            clk += C.VAD_CHUNK / C.SR
             if self.paused:
                 continue
             p = self.vad(self.torch.from_numpy(ch), C.SR).item()
@@ -458,8 +537,10 @@ class Pipeline:
                 continue
             if voiced:
                 if not speaking:
-                    speaking, buf = True, list(pre)
+                    speaking, buf, vdb, played = True, list(pre), [], False
                 buf.append(ch); quiet = 0
+                vdb.append(chunk_db(ch))
+                played = played or self._playing()
                 self.on_activity()
             elif speaking:
                 buf.append(ch); quiet += 1
@@ -477,7 +558,9 @@ class Pipeline:
                     try:
                         with self._plock:
                             self.pending += 1
-                        self.pool.submit(self._finish, np.concatenate(buf), now)
+                        meta = {"db": float(np.median(vdb)) if vdb else None, "t_start": clk - dur,
+                                "t_speech_end": clk - quiet * C.VAD_CHUNK / C.SR, "played": played}
+                        self.pool.submit(self._finish, np.concatenate(buf), now, meta)
                     except RuntimeError:  # interpreter shutting down
                         return
                 buf = []
@@ -492,14 +575,14 @@ class Pipeline:
         finally:
             self._pbusy = False
 
-    def _finish(self, x, t_end):
+    def _finish(self, x, t_end, meta=None):
         try:
-            self._finish2(x, t_end)
+            self._finish2(x, t_end, meta or {})
         finally:
             with self._plock:
                 self.pending = max(0, self.pending - 1)
 
-    def _finish2(self, x, t_end):
+    def _finish2(self, x, t_end, meta):
         try:
             text, conf = whisper(x, self.vocab)
         except Exception as e:
@@ -509,9 +592,24 @@ class Pipeline:
         norm = re.sub(r"[^a-z' -]", "", text.lower()).strip(" -")
         if not norm or "[" in text or "*" in text or (norm in HALLU and len(x) < C.SR * 8):
             return
-        role, sconf = ("S", 1.0) if getattr(self, "solo", False) else self.who(x)
-        self.on_segment({"speaker": role, "text": text, "conf": round(min(conf, 1.0), 2),
-                         "spk_conf": sconf, "dur": round(len(x) / C.SR, 1), "t_end": t_end})
+        db, solo = meta.get("db"), getattr(self, "solo", False)
+        # solo only: in an in-person session the interviewer is a real, farther-away talker, not a bystander
+        bg, ref = self.gate.judge(db, meta.get("t_start")) if solo else (False, None)
+        if bg:
+            role, sconf = "B", 0.0
+        else:
+            role, sconf = ("S", 1.0) if solo else self.who(x)
+            if solo and not meta.get("played"):        # the professor's voice in the mic must not set the student's level
+                self.gate.accept(db, meta.get("t_speech_end"))
+        seg = {"speaker": role, "text": text, "conf": round(min(conf, 1.0), 2),
+               "spk_conf": sconf, "dur": round(len(x) / C.SR, 1), "t_end": t_end}
+        if db is not None:
+            seg["lvl_db"] = round(db, 1)
+            seg["ref_db"] = None if ref is None else round(ref, 1)
+        if bg:
+            seg["bg"] = True
+            print(f"[bg] {db:.1f} dBFS vs {ref:.1f} (margin {self.gate.margin:g}): {text[:60]!r}", flush=True)
+        self.on_segment(seg)
 
 
 if __name__ == "__main__":  # terminal test: build-order step 1

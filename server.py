@@ -287,7 +287,7 @@ async def _seg(s):
                 if not clean:
                     return
                 s["text"] = clean
-            s["speaker"] = "S"
+            s["speaker"] = "B" if s.get("bg") else "S"      # background voice: kept, dimmed, not the student's
         s.pop("t_end", None)
         await O.add_segment(s)
 
@@ -500,9 +500,35 @@ async def seg_speaker(sid: int, body: dict):
 async def inject(body: dict):
     if O.s.get("paused"):
         return {"ok": False, "paused": True}      # paused: nothing is recorded (the type bar is hidden too)
-    await O.add_segment({"speaker": body.get("speaker", "S"), "text": str(body["text"])[:800], "conf": 1.0, "spk_conf": 1.0,
-                         "typed": bool(body.get("typed"))})
+    seg = {"speaker": body.get("speaker", "S"), "text": str(body["text"])[:800], "conf": 1.0, "spk_conf": 1.0,
+           "typed": bool(body.get("typed"))}
+    if seg["speaker"] == "B" or body.get("bg"):   # test hook: a background-voice line, as the level gate would tag it
+        seg.update(speaker="B", bg=True, typed=False, lvl_db=body.get("lvl_db"), ref_db=body.get("ref_db"))
+    await O.add_segment(seg)
     return {"ok": True}
+
+
+@app.post("/api/seg/{sid}/claim")
+async def seg_claim(sid: int):
+    """A dimmed background line was the student after all: it becomes theirs and reaches the professor."""
+    return {"ok": await O.claim(sid)}
+
+
+@app.get("/api/bg_gate")
+async def bg_gate_get():
+    g = getattr(O.audio, "gate", None)
+    return {"on": g.on if g else audio.gate_saved_on(), "margin_db": C.BG_MARGIN_DB,
+            "ref_db": (None if g is None or g.ref() is None else round(g.ref(), 1)), "segs": len(g.hist) if g else 0,
+            "tagged": sum(1 for x in O.transcript if x.get("bg"))}
+
+
+@app.post("/api/bg_gate")
+async def bg_gate_set(body: dict):
+    on = bool(body.get("on"))
+    audio.gate_save_on(on)
+    if getattr(O.audio, "gate", None):
+        O.audio.gate.on = on
+    return await bg_gate_get()
 
 
 @app.post("/api/enrol")

@@ -75,7 +75,8 @@ def extract_json(text):
 
 
 def fmt_lines(segs):
-    return "\n".join(f"{s['speaker']}: {s['text']}" for s in segs) or "(none)"
+    """Background voices (speaker B, tagged by the level gate) never reach the professor or the gate."""
+    return "\n".join(f"{s['speaker']}: {s['text']}" for s in segs if s.get("speaker") != "B") or "(none)"
 
 
 # ---------------------------------------------------------------- warm sessions

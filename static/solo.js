@@ -122,7 +122,7 @@
         const t = +T.value, b = shots.filter(x => x.t <= t).at(-1) || shots[0];
         if (b) $("#rpImg").src = `/api/board/img/${r.board_sid}/${b.file}`;
         const vis = segs.filter(s => s.at <= t).slice(-14);
-        $("#rpLines").innerHTML = vis.map(s => `<p class="${s.speaker}"><b>${s.speaker === "I" ? "Prof" : "You"}</b> ${s.text.replace(/</g, "&lt;")}</p>`).join("");
+        $("#rpLines").innerHTML = vis.map(s => `<p class="${s.speaker}"><b>${s.speaker === "I" ? "Prof" : s.speaker === "B" ? "Background" : "You"}</b> ${s.text.replace(/</g, "&lt;")}</p>`).join("");
         $("#rpLines").scrollTop = 1e6; $("#rpClock").textContent = mm(t) + " / " + mm(hi);
       };
       T.oninput = show; show();

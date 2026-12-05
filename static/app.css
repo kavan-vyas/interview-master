@@ -259,6 +259,9 @@ body[data-view="live"] #live { display: grid; }
 .ln .who { font-family: var(--mono); font-size: 11px; font-weight: 600; text-align: center; border-radius: 6px; padding: 1px 0; cursor: pointer; border: 1px solid var(--line); transition: transform .3s var(--spring); }
 .ln .who:hover { transform: scale(1.15); }
 .ln.I .who { color: var(--mute); } .ln.S .who { color: var(--leaf); border-color: rgba(182, 255, 59, .3); } .ln.\? .who { color: var(--hint); border-color: var(--hint); }
+.ln.bg { cursor: pointer; } .ln.bg > * { opacity: .42; transition: opacity .25s; } .ln.bg:hover > * { opacity: .75; }   /* children: the line's entry animation owns its own opacity */
+.ln.bg .who { color: var(--dim); border-style: dashed; }
+.bgtag { font: 600 9.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); border: 1px solid var(--line); border-radius: 99px; padding: 0 6px; vertical-align: 1px; }
 .ln.I .tx { color: var(--mute); } .ln.low .tx { opacity: .55; text-decoration: underline dotted var(--dim); }
 .typein { display: flex; gap: 8px; } .typein input { flex: 1; } .typein select { width: 60px; }
 

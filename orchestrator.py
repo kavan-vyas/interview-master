@@ -263,15 +263,16 @@ class Orchestrator:
 
     # ------------------------------------------------------------ transcript
     async def add_segment(self, seg):
-        if self.s.get("mute") and seg.get("speaker") == "S" and not seg.get("typed") and self.s["phase"] != "setup":
+        if self.s.get("mute") and seg.get("speaker") in ("S", "B") and not seg.get("typed") and self.s["phase"] != "setup":
             return                       # mute interview: room noise / other people never reach the professor
         if self.s["phase"] not in LIVE + ("wrapup",) or self.s["paused"]:
             return  # pre-session chatter / paused speech is not recorded
         seg = {"id": next(self.seq), "t": self.now(), "wall": round(time.time(), 2), **seg}   # wall: replay clock
         self.transcript.append(seg)
-        if not (self.s["solo"] and ("dur" in seg or seg.get("prof"))):   # mic speech: VAD timed it; typed: now
+        bg = seg.get("speaker") == "B"       # background voice: recorded and shown dimmed, never the student's line
+        if not bg and not (self.s["solo"] and ("dur" in seg or seg.get("prof"))):   # mic speech: VAD timed it; typed: now
             self.last_speech = time.time()
-        if not seg.get("prof"):
+        if not seg.get("prof") and not bg:
             self.fired = set()               # only the student resets silence steps (else 120/180 s never fire)
         await self.send({"type": "seg", "seg": seg})
         try:
@@ -310,9 +311,43 @@ class Orchestrator:
             else:
                 self.kick_gate()
 
+    async def claim(self, sid):
+        """A dimmed background line was the student after all: it becomes theirs, teaches the level gate, and is
+        handled like any student line (the professor hears it)."""
+        seg = next((x for x in self.transcript if x["id"] == sid), None)
+        if not seg or seg.get("speaker") != "B":
+            return False
+        seg.update(speaker="S", bg=False, claimed=True)
+        g = getattr(self.audio, "gate", None)
+        if g and seg.get("lvl_db") is not None:
+            g.accept(seg["lvl_db"], force=True)
+        self.note("bg_claimed", sid=sid)
+        await self.send({"type": "seg_update", "seg": seg})
+        try:
+            report.autosave(self)
+        except Exception as e:
+            print("autosave failed:", e, flush=True)
+        if self.s["phase"] in LIVE and not self.s.get("paused"):
+            self.fired = set()
+            if not self.s["solo"]:
+                self.last_speech = time.time()
+            if self.s["solo"]:
+                professor.state["student_at"] = time.time()
+                self._eot_check()          # the professor judges it like any line they just said
+            else:
+                self.kick_gate()
+        return True
+
+    def last_line(self):
+        """Latest line that is not a background voice (bystander chatter must not hold up the professor)."""
+        return next((x for x in reversed(self.transcript) if x.get("speaker") != "B"), None)
+
     async def fix_speaker(self, sid, spk):
         for seg in self.transcript:
             if seg["id"] == sid:
+                if seg.get("speaker") == "B" and spk == "S":
+                    await self.claim(sid)
+                    return
                 was, seg["speaker"] = seg["speaker"], spk
                 await self.send({"type": "seg_update", "seg": seg})
                 if spk == "S" and was != "S" and self.s["phase"] in LIVE:
@@ -347,11 +382,11 @@ class Orchestrator:
         """Run the professor once the student has been quiet for EOT_S after their latest words."""
         if getattr(self, "_eot_h", None):
             self._eot_h.cancel()
-        mark = self.transcript[-1]["id"] if self.transcript else 0
+        mark = (self.last_line() or {}).get("id", 0)
 
         def fire():
             quiet = time.time() - self.last_speech
-            last = (self.transcript[-1]["text"] if self.transcript else "").rstrip().lower()
+            last = ((self.last_line() or {}).get("text") or "").rstrip().lower()
             need = self.EOT_S + (2.0 if self.s["solo"] else 0) + (3.0 if self.s["solo"] and (last.endswith(("...", ",", "-"))
                    or last.split()[-1:] and last.split()[-1] in ("so", "and", "but", "then", "is", "to", "equals", "of", "the", "because", "like", "um", "uh")) else 0)
             done_say = bool(re.search(r"(\b(so|therefore|hence|which gives|that gives|so yeah)\b.*\b(is|=|equals|equal to|get|got)\s+[\w$\\/.-]+[.!]?$)"
@@ -364,7 +399,7 @@ class Orchestrator:
             if time.time() < getattr(self, "hold_until", 0):   # they asked for time / are mid-working: stay out,
                 self._eot_h = asyncio.get_event_loop().call_later(self.hold_until - time.time() + 0.1, fire)   # judge when it ends
                 return
-            if self.transcript and self.transcript[-1]["id"] == mark and self.s["phase"] in LIVE:
+            if self.transcript and (self.last_line() or {}).get("id") == mark and self.s["phase"] in LIVE:
                 asyncio.ensure_future(self.request(("end of turn: the student just STATED A RESULT. If right, react now (brief 'good' + why-question or next step); if wrong, one nudge. "
                                                    if done_say else "") + "end of turn: the student paused. Judge it; usually stay silent. "
                                                    "Half-finished working, a number mid-calculation or 'so...' is NOT an answer: stay silent and let them finish. "
