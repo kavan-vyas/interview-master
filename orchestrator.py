@@ -69,6 +69,7 @@ class Orchestrator:
             "audio": "off", "elapsed": 0, "unverified": False, "last_note": "", "solo": False,
             "limit_s": 0, "paused": False, "pauses": 0, "paused_s": 0, "drill": None, "time_warned": False, "mute": False,
             "report_busy": False,
+            "followup": None, "followups": [],      # his own follow-up / variant: the active question until resolved
         }
         self._restored = False
 
@@ -249,6 +250,7 @@ class Orchestrator:
         self.s["stage_started"] = time.time()
         self.s["stage_ready"] = False
         self.s.pop("done_pending", None)          # a question about the previous part never moves this one on
+        professor.close_followup(self)            # a new cartridge part replaces any follow-up he had open
         self.last_speech = time.time()
         self.fired = set()
         self.s["stage_log"].setdefault(self.key(), {
@@ -445,15 +447,22 @@ class Orchestrator:
                           "previous part done well: a brief 'good', then pose THIS next part naturally as the follow-up (new stage)")
                 ends = [sp[1] for sp in professor.state["spans"] if sp[1]]
                 if self.s["stage"] and (professor.speaking() or (ends and time.time() - max(ends) < 10)):
-                    reason = ("new stage: you JUST spoke a moment ago, so no 'good' and no recap: pose THIS next part "
-                              "directly, in one or two sentences, as the natural follow-up (new stage)")
+                    # he has just asked something: if that already leads into this part, a second question on top
+                    # (the same one reworded) is what the student hears as the interviewer talking over himself
+                    reason = (f"new stage: you JUST said \"{professor.state.get('last') or ''}\" a moment ago and the student "
+                              "has not answered yet. If that line already asks THIS part (or leads straight into it), stay "
+                              "SILENT (SAY empty) and let them answer it. Otherwise pose THIS part directly in one sentence: "
+                              "no 'good', no recap (new stage)")
+                    speak = False if speak is None else speak
             if self.s.get("mute"):
                 reason = reason.replace(", then ask them to think aloud", "; they will work on the board in silence (mute interview)")
             must = bool(forced) or "new stage" in reason or "finished this stage" in reason
             if speak is not None:
                 must = speak                     # e.g. error re-checks: silence allowed if already fixed
             if "finished this stage" in reason:
-                reason = "student finished this stage correctly: brief 'good', then a harder follow-up (finished)"
+                extra = reason.split("; extend", 1)[1].strip() if "; extend" in reason else ""
+                reason = ("student finished this stage correctly: brief 'good', then a harder follow-up (finished)"
+                          + (" " + extra if extra else ""))
             asyncio.create_task(professor.turn(self, reason, rung, must_speak=must))
             return
         job = (reason, forced, rung)

@@ -17,6 +17,7 @@ import config as C
 
 VOICE = C._env("SOLO_VOICE", "bm_george")   # Kokoro: light + fast; "prof" = Chatterbox
 RATE = "185"
+SILENT = bool(C._env("SILENT", ""))         # IM_SILENT=1: never any sound (test copies of the server)
 LIVE_DIR = C.SESSIONS / "_boards" / "_live"
 
 PERSONA = """You voice TWO Cambridge mathematics interviewers in an in-person undergraduate admissions interview (college style, ~40 min, one main multi-part problem):
@@ -33,6 +34,8 @@ How you behave:
 - Asked directly for a hint: give one (smallest that unblocks), never refuse.
 - Asked "is that right?": NEVER confirm or deny, and never hand them a counterexample. Ask how THEY could check it (smallest nudge).
 - Stage finished correctly: say "Good." (or similar, brief) then push a harder follow-up straight away. Interviewers extend until it gets difficult.
+- A follow-up or variant you pose becomes THE question until it is resolved: judge their work against its rules, never drift back to the original problem.
+- Plain words only outside $...$: no markdown (*, _, **), it is read aloud.
 - Silent writing: ask them to talk you through what they are writing. Thinking aloud is what is assessed.
 - Can't read their writing: ask them to say what it is.
 - Dry, warm, curious, a little understated. Like a real Cambridge don. Relaxed, never testy or hurried.
@@ -48,7 +51,7 @@ SAY: <what you say aloud, or leave empty to stay silent>
 TYPE: PROBE|HINT|EXTEND|ACK
 ERROR: <suspected error on board/speech, or empty>
 FIXED: yes|no   (the student fixed an error flagged earlier)
-DONE: yes|no    (the current part/stage is now complete)
+DONE: yes|no    (the CURRENT QUESTION is now complete: your open follow-up if there is one, else the current part)
 ESCALATE: yes|no (only if you are unsure and a deeper look is needed; leave SAY empty then)
 BOARD: <one line: your reading of the board>"""
 
@@ -124,7 +127,7 @@ def is_echo(seg):
     if not echo_blocked(seg):
         return False
     W = lambda t: re.findall(r"[a-z0-9]+", (t or "").lower())
-    mine = set(w for t0, tx in state.get("said", []) if time.time() - t0 < 60 for w in W(tx))
+    mine = set(w for item in _overlapping_said(seg) for w in W(item[1]))
     heard = W(seg.get("text"))
     if not heard:
         return True
@@ -138,6 +141,25 @@ def _toks(t):
     for m in re.finditer(r"[^\W_]+", t or ""):
         w = "".join(c for c in unicodedata.normalize("NFKD", m.group(0).lower()) if not unicodedata.combining(c))
         out.append((w, m.start(), m.end()))
+    return out
+
+
+def _overlapping_said(seg):
+    """His recent lines whose own speech overlapped this segment's audio (+0.8 s tail). A line he finished long
+    before the student spoke can't be in the mic: the student paraphrasing his question must never be cut."""
+    now = time.time()
+    if seg and seg.get("t_end"):
+        s0, s1 = seg["t_end"] - seg.get("dur", 0) - 0.3, seg["t_end"]
+    else:
+        s0 = s1 = now
+    out = []
+    for item in state.get("said", []):
+        if now - item[0] > 90:
+            continue
+        sp = item[2] if len(item) > 2 else [item[0], None]
+        end = sp[1] if sp[1] is not None else now
+        if s0 <= end + 0.8 and s1 >= sp[0]:
+            out.append(item)
     return out
 
 
@@ -155,9 +177,8 @@ def strip_echo(seg):
         return text
     hw = [w for w, _, _ in heard]
     cut = [False] * len(heard)
-    for t0, said in state.get("said", []):
-        if time.time() - t0 > 90:
-            continue
+    for item in _overlapping_said(seg):
+        said = item[1]
         sw = [w for w, _, _ in _toks(said)]
         if len(sw) < 3:
             continue
@@ -238,9 +259,9 @@ async def say(text, who=None, voice_id=None, on_start=None):
 async def _say(text, who=None, voice_id=None, on_start=None):
     span = [time.time(), None]
     state["spans"].append(span)
-    state.setdefault("said", []).append((span[0], text))
+    state.setdefault("said", []).append((span[0], text, span))     # span: its end is known once spoken
     state["said"] = state["said"][-12:]
-    if state.get("speaker_off"):          # muted speaker: caption only, no sound
+    if state.get("speaker_off") or SILENT:   # muted speaker (or a silent test copy): caption only, no sound
         if on_start:
             on_start(len(text) / 15)
         span[1] = time.time()
@@ -347,7 +368,7 @@ class Brain:
                             buf += d["text"]
                             if not fired and re.search(r"^SAY:.*\n", buf, re.M):
                                 fired = True
-                                r = parse(buf)
+                                r = parse(buf[:buf.rfind("\n") + 1])   # complete lines only (no half-streamed 'TYPE: E')
                                 await on_say(r)
                     elif isinstance(m, ResultMessage):
                         if m.is_error:
@@ -409,13 +430,45 @@ MUTE_NOTE = ("MUTE INTERVIEW: the student is somewhere they cannot talk. They wo
              "a finished part (brief 'Good.' + next part), a long stall, or what they typed.")
 
 
+def _mmss(t):
+    t = int(t or 0)
+    return f"{t // 60:02d}:{t % 60:02d}"
+
+
+def last_part(o):
+    return o.s["stage"] + 1 >= len((o.cart or {}).get("stages", []))
+
+
+def followup_block(o):
+    """What the student is answering NOW once the professor has moved beyond the cartridge text: his own follow-up
+    or variant stays the active question until it is resolved, however far it has scrolled out of the transcript."""
+    if o.s.get("phase") not in ("warmup", "main"):
+        return ""
+    out = []
+    if o.s.get("stage_ready") and last_part(o):
+        out.append("The cartridge's last part above is FINISHED. The interview now runs on your own follow-up questions.")
+    done = [f for f in (o.s.get("followups") or []) if f.get("end") is not None]
+    if done:
+        out.append("Follow-ups already resolved (never re-ask them): " + " | ".join(f'"{f["q"]}"' for f in done[-4:]))
+    fu = o.s.get("followup")
+    if fu:
+        out.append(f'CURRENT QUESTION, the one the student is working on NOW (you posed it at {_mmss(fu.get("at"))}): "{fu["q"]}"\n'
+                   "It stays the active question until they resolve it (then DONE: yes). Judge everything they say and write "
+                   "against THIS question and its own rules, which may differ from the original problem (other people, numbers, "
+                   "conditions). Never steer them back to the original problem or a finished part, and never re-ask one; if they "
+                   "ask which question, restate THIS one. The expected answer, solution and hint ladder above belong to the "
+                   "cartridge part, not to this follow-up: work this one out yourself before you judge or hint.")
+    return "\n".join(out)
+
+
 def context(o, reason, rung):
     tail = ai.fmt_lines(o.transcript[-25:]) or "(nothing said yet)"
+    fu = followup_block(o)
     rung_txt = ai.RUNG_TEXT.get(rung, "") if rung else ""
     ext = ((o.cart or {}).get("extensions") or {})
     ideas = ext.get(str(o.level)) or ext.get(o.level) or []
     return f"""{ai._stage_block(o.cart, o.s['stage']) if o.cart else 'Personal-statement discussion.'}
-Difficulty {o.level}/5: {ai.LEVELS[o.level]}
+{fu + chr(10) if fu else ''}Difficulty {o.level}/5: {ai.LEVELS[o.level]}
 Established so far: {'; '.join(o.s['established'][-8:]) or '-'}
 Pending (unflagged) errors you noted: {'; '.join(e['note'] for e in o.s['pending_errors']) or '-'}
 You said last: {state['last'] or '-'}
@@ -463,6 +516,11 @@ def fallback_line(o, reason, rung=None):
             if k == 0:
                 return "Here's the question. " + txt + (" Work on it on the board." if mute else " Talk me through your first thoughts.")
             return "Next part. " + txt
+    fu = o.s.get("followup")
+    if fu and any(x in low for x in ("resum", "pose this", "which question")):
+        return "Back to the question I asked: " + fu["q"]
+    if fu and any(x in low for x in ("hint", "stuck", "help", "simpler case")):
+        return "Try the smallest case of this one first. What happens there?"
     if cart and any(x in low for x in ("hint", "stuck", "help", "simpler case")):
         hints = [h for h in ((o.stage() or {}).get("hints") or []) if isinstance(h, str) and h.strip()]
         if hints:
@@ -488,10 +546,20 @@ async def repeat_last(o):
     asyncio.create_task(say(text, who, on_start=started))
 
 
+def plain(text):
+    """No markdown in what he says: '*off*' was read aloud as 'asterisk off'. Maths inside $...$ is left alone."""
+    parts = re.split(r"(\$[^$]*\$)", text or "")
+    for i in range(0, len(parts), 2):
+        t = parts[i].replace("**", "").replace("*", "")
+        parts[i] = re.sub(r"(?<![\w\\])_([^_\n]+?)_(?!\w)", r"\1", t).replace("`", "")
+    return re.sub(r"[ \t]{2,}", " ", "".join(parts)).strip()
+
+
 async def emit(o, text, who="lead", typ="PROBE", reason="", must=False):
     """Queue a line. When its turn comes it is DROPPED if the student spoke after it was queued (it would answer
     old speech); captions + transcript only for lines actually spoken. A must-speak line (new part, time, a
     guaranteed prompt) is never dropped for that, only by an explicit Shh / pause / reset."""
+    text = plain(text)
     t_line, gen = time.time(), state.get("say_gen", 0)
     asyncio.create_task(_emit_voice(o, text, who, typ, reason, t_line, gen, must))
 
@@ -654,8 +722,13 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
         known = [x["note"] for x in o.s["pending_errors"]] + [o.s.get("flag") or ""] + [x["note"] for x in log.get("errors", [])]
         if err and not r.get("self_corrected") and not any(_same_error(err, k) for k in known if k):
             o.s["pending_errors"].append({"note": err, "t": o.now(), "deadline": time.time() + o.s["hold_s"]})
-        said = [x for x in o.transcript if x["speaker"] == "S" and x["t"] >= log.get("start", 0)]
+        fu = o.s.get("followup")
+        since = fu["at"] if fu else log.get("start", 0)
+        said = [x for x in o.transcript if x["speaker"] == "S" and x["t"] >= since]
         wrote = o.s.get("mute") and (board.STATE["t"] or 0) > (o.s.get("stage_started") or 0)   # mute: board work counts
+        line = ((said_r.get("say") or r.get("say") or "").strip()) if spoke["v"] else ""
+        asked_q = line.rstrip().endswith("?")
+        done_flag = bool(r.get("stage_done"))
         pend = False
         asked_at = o.s.get("done_pending")          # o.now() when he asked his last question on a finished part
         if asked_at is not None and asked_at is not False:
@@ -664,22 +737,33 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
             if answered and rel_req > asked_at:      # only a turn triggered by their answer moves on
                 o.s.pop("done_pending", None)
                 pend = True
-        newly_done = ((bool(r.get("stage_done")) or pend) and o.s["phase"] != "personal" and not o.s["stage_ready"]
+            else:
+                done_flag = False                    # his question on the finished part is still unanswered: wait
+        open_q = bool(fu) or not o.s["stage_ready"]  # the cartridge part, or his open follow-up after it
+        newly_done = ((done_flag or pend) and o.s["phase"] != "personal" and open_q
                       and "new stage" not in reason and (len(said) >= 1 or wrote))   # never chain-skip parts
-        if newly_done and not pend and (r.get("say") or "").rstrip().endswith("?") and spoke["v"]:
+        if newly_done and not pend and asked_q and not last_part(o):
             o.s["done_pending"] = o.now()     # he just asked something: let them answer, move on after their reply
             newly_done = False
         if newly_done:
             o.s["stage_ready"] = True
             o.s.pop("done_pending", None)
-            if o.s["stage"] + 1 < len((o.cart or {}).get("stages", [])):
+            if not last_part(o):
                 o.note("prof_stage_done", stage=o.s["stage"])
                 asyncio.create_task(o.move_on())        # next part of the cartridge = the follow-up
                 return
             if log and log.get("end") is None:          # last part finished: it counts as done in the report
                 log["end"], log["level_end"] = o.now(), o.level
                 o.note("prof_stage_done", stage=o.s["stage"])
-            must["v"], reason = True, reason + " (finished)"
+            close_followup(o)
+            if asked_q:                                 # what he just asked IS the next question
+                set_followup(o, line)
+            else:                                       # "Good." or silence: a proper follow-up comes next
+                asyncio.create_task(o.request("student appears to have finished this stage; extend"
+                                              + (f" (you just said: \"{line}\": no second 'good', pose it directly)" if line else "")))
+        elif (spoke["v"] and line and o.s["phase"] in ("warmup", "main")
+              and ("(finished)" in reason or (asked_q and (r.get("type") or "").upper() == "EXTEND"))):
+            set_followup(o, line)                       # a follow-up / variant he posed: the active question now
         if not spoke["v"] and not must["v"] and reason.startswith("end of turn") and _live(o, epoch) and not hushed():
             await _backchannel(o)
         if must["v"] and not spoke["v"]:                 # guaranteed prompt
@@ -706,6 +790,41 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
                     not (o.last_speech > nxt[2] and ("silence" in nxt[0] or nxt[0].startswith("end of turn")))
                     and state.get("shh_at", 0) <= nxt[2])):     # they spoke since: a fresh end-of-turn follows
                 asyncio.create_task(turn(o, nxt[0], nxt[1], must_speak=nxt[4], t_asked=nxt[2]))
+
+
+def set_followup(o, q):
+    """His follow-up / variant becomes the active question (shown on screen, kept in every prompt) until resolved."""
+    q = re.sub(r"^(?:(?:good|right|okay|ok|yes|nice|great|fine|sure|mm-hm)[.,!]\s+)+", "", plain(q), flags=re.I) or plain(q)
+    cur = o.s.get("followup")
+    if cur and cur.get("q") == q:
+        return
+    close_followup(o, resolved=False)
+    o.s["followup"] = {"q": q, "at": o.now(), "stage": o.s["stage"]}
+    o.s["hint_rung"][o.key()] = 0                  # a new question starts its own hint ladder
+    log = o.s["stage_log"].get(o.key())
+    if log is not None:
+        log["extensions"] = log.get("extensions", 0) + 1
+    o.note("followup", q=q)
+    _save(o)
+
+
+def _save(o):
+    try:
+        import report
+        report.autosave(o)                         # live.json carries it: a restored session resumes on it
+    except Exception as e:
+        print("autosave failed:", e, flush=True)
+
+
+def close_followup(o, resolved=True):
+    fu = o.s.get("followup")
+    if not fu:
+        return
+    o.s.setdefault("followups", []).append(dict(fu, end=o.now(), resolved=resolved))
+    o.s["followup"] = None
+    if resolved:
+        o.note("followup_done", q=fu["q"])
+    _save(o)
 
 
 ACKS = ["Mm-hm.", "Okay.", "Right.", "Mm.", "Sure.", "Okay, go on."]
