@@ -747,7 +747,7 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
         open_q = bool(fu) or not o.s["stage_ready"]  # the cartridge part, or his open follow-up after it
         newly_done = ((done_flag or pend) and o.s["phase"] != "personal" and open_q
                       and "new stage" not in reason and (len(said) >= 1 or wrote))   # never chain-skip parts
-        if newly_done and not pend and asked_q and not last_part(o):
+        if newly_done and asked_q and not last_part(o):   # also after their reply: he asked again, so wait again
             o.s["done_pending"] = o.now()     # he just asked something: let them answer, move on after their reply
             newly_done = False
         if newly_done:
@@ -767,6 +767,7 @@ async def turn(o, reason, rung=None, must_speak=False, t_asked=None):
                 asyncio.create_task(o.request("student appears to have finished this stage; extend"
                                               + (f" (you just said: \"{line}\": no second 'good', pose it directly)" if line else "")))
         elif (spoke["v"] and line and o.s["phase"] in ("warmup", "main")
+              and "new stage" not in reason and "resum" not in reason     # posing a cartridge part is no follow-up
               and ("(finished)" in reason or (asked_q and ((r.get("type") or "").upper() == "EXTEND"
                                                           or "wants extensions" in reason)))):
             set_followup(o, line)                       # a follow-up / variant he posed: the active question now
